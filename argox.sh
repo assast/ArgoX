@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # 当前脚本版本号
-VERSION='2.0.18 (2026.07.25)'
+VERSION='2.0.19 (2026.07.25)'
 
 # Github 反代加速代理
 GITHUB_PROXY=('https://hub.glowp.xyz/' 'https://proxy.vvvv.ee/')
@@ -77,8 +77,8 @@ mkdir -p "$TEMP_DIR"
 
 E[0]="Language:\n 1. English (default) \n 2. 简体中文"
 C[0]="${E[0]}"
-E[1]="v2.0.18: WARP/direct IPv6 prefer uses Happy Eyeballs fallback (fix WARP nodes dead on IPv6 prefer)"
-C[1]="v2.0.18: 直连/WARP 的 IPv6 优先改用 Happy Eyeballs 回落，修复 WARP 选 IPv6 后节点不通"
+E[1]="v2.0.19: Real IPv6/IPv4 prefer via UseIPv6v4/UseIPv4v6 (HE is disabled under dialerProxy and looked like IPv4-only)"
+C[1]="v2.0.19: 真正的 IPv6/IPv4 优先改回 UseIPv6v4/UseIPv4v6（dialerProxy 下 HE 无效，会表现为 IPv4 only）"
 E[2]="Project to create Argo tunnels and Xray specifically for VPS, detailed:[https://github.com/fscarmen/argox]\n Features:\n\t • Allows the creation of Argo tunnels via Token, Json and ad hoc methods. User can easily obtain the json at https://fscarmen.cloudflare.now.cc .\n\t • Extremely fast installation method, saving users time.\n\t • Support system: Ubuntu, Debian, CentOS, Alpine and Arch Linux 3.\n\t • Support architecture: AMD,ARM and s390x\n"
 C[2]="本项目专为 VPS 添加 Argo 隧道及 Xray,详细说明: [https://github.com/fscarmen/argox]\n 脚本特点:\n\t • 允许通过 Token, Json 及 临时方式来创建 Argo 隧道,用户通过以下网站轻松获取 json: https://fscarmen.cloudflare.now.cc\n\t • 极速安装方式,大大节省用户时间\n\t • 智能判断操作系统: Ubuntu 、Debian 、CentOS 、Alpine 和 Arch Linux,请务必选择 LTS 系统\n\t • 支持硬件结构类型: AMD 和 ARM\n"
 E[3]="Input errors up to 5 times.The script is aborted."
@@ -1263,12 +1263,32 @@ outbound_prefer_label() {
   esac
 }
 
+# 根据 prefer 得到 freedom domainStrategy
+# ipv6 → UseIPv6v4：有 AAAA 则只用 IPv6，没有才回落 IPv4（真正的 v6 优先）
+# ipv4 → UseIPv4v6：对称
+# auto+warp → UseIPv4（历史默认，最稳）
+# auto+direct → 空（不写，系统默认）
+# 注意：WARP 出站带 dialerProxy，Xray 会禁用 Happy Eyeballs，且 UseIP 会在双栈结果里随机选 IP，
+# 所以不能靠 HE / UseIP 实现「优先」，必须用 UseIPv6v4 / UseIPv4v6。
+_prefer_to_domain_strategy() {
+  local _p="$1" _mode="${2:-direct}"
+  case "$_p" in
+    ipv6) printf '%s' 'UseIPv6v4' ;;
+    ipv4) printf '%s' 'UseIPv4v6' ;;
+    *)
+      if [ "$_mode" = 'warp' ]; then
+        printf '%s' 'UseIPv4'
+      else
+        printf '%s' ''
+      fi
+      ;;
+  esac
+}
+
 # 根据当前 inbound.json 重写 outbound.json（独立 WARP + inboundTag 分流）
-# IPv6/IPv4「优先」用 sockopt.happyEyeballs 做连接级回落（freedom.domainStrategy 须 AsIs）
 write_outbound_json() {
   local _jq _out4 _out6 _rules _rsv1 _rsv2 _rsv3 _ep _mtu _ka
-  local _prefer_direct _prefer_warp
-  local _direct_block _warp_main_block _warp6_block
+  local _prefer_direct _prefer_warp _direct_settings _direct_ds _warp_main_ds _warp6_ds
   _jq=$(_jq_bin) || return 1
 
   ensure_warp_credentials || true
@@ -1282,173 +1302,22 @@ write_outbound_json() {
   IFS=',' read -r _rsv1 _rsv2 _rsv3 <<< "${WARP_RESERVED}"
   _rsv1=${_rsv1:-78}; _rsv2=${_rsv2:-135}; _rsv3=${_rsv3:-76}
 
-  # 直连 / WARP 出站 IP 优先独立控制
-  # IPv6/IPv4「优先」用 Happy Eyeballs（连接失败会回落），避免 UseIPv6v4 遇黑洞 AAAA 整站挂死
+  # 直连 / WARP 出站 IP 优先独立控制（UseIPv6v4 / UseIPv4v6，解析级优先+无记录回落）
   _prefer_direct=$(get_outbound_prefer direct)
   _prefer_warp=$(get_outbound_prefer warp)
-
-  case "$_prefer_direct" in
-    ipv6)
-      _direct_block=$(cat << 'DEOF'
-            "protocol": "freedom",
-            "tag": "direct",
-            "settings": {
-                "domainStrategy": "AsIs"
-            },
-            "streamSettings": {
-                "sockopt": {
-                    "domainStrategy": "UseIP",
-                    "happyEyeballs": {
-                        "tryDelayMs": 250,
-                        "prioritizeIPv6": true,
-                        "interleave": 1,
-                        "maxConcurrentTry": 4
-                    }
-                }
-            }
-DEOF
-)
-      ;;
-    ipv4)
-      _direct_block=$(cat << 'DEOF'
-            "protocol": "freedom",
-            "tag": "direct",
-            "settings": {
-                "domainStrategy": "AsIs"
-            },
-            "streamSettings": {
-                "sockopt": {
-                    "domainStrategy": "UseIP",
-                    "happyEyeballs": {
-                        "tryDelayMs": 250,
-                        "prioritizeIPv6": false,
-                        "interleave": 1,
-                        "maxConcurrentTry": 4
-                    }
-                }
-            }
-DEOF
-)
-      ;;
-    *)
-      _direct_block=$(cat << 'DEOF'
-            "protocol": "freedom",
-            "tag": "direct"
-DEOF
-)
-      ;;
-  esac
-
+  _direct_ds=$(_prefer_to_domain_strategy "$_prefer_direct" direct)
+  _warp_main_ds=$(_prefer_to_domain_strategy "$_prefer_warp" warp)
+  # warp-IPv6 标签：供 OpenAI 等显式规则；prefer 时与主策略一致，auto 时强制 v6
   case "$_prefer_warp" in
-    ipv6)
-      # 经 WARP 时用 HE IPv6 优先 + 回落；勿用 UseIPv6/UseIPv6v4（无连接级回落）
-      _warp_main_block=$(cat << 'WEOF'
-            "protocol": "freedom",
-            "tag": "warp-IPv4",
-            "settings": {
-                "domainStrategy": "AsIs"
-            },
-            "streamSettings": {
-                "sockopt": {
-                    "dialerProxy": "wireguard",
-                    "domainStrategy": "UseIP",
-                    "happyEyeballs": {
-                        "tryDelayMs": 250,
-                        "prioritizeIPv6": true,
-                        "interleave": 1,
-                        "maxConcurrentTry": 4
-                    }
-                }
-            }
-WEOF
-)
-      _warp6_block=$(cat << 'WEOF'
-            "protocol": "freedom",
-            "tag": "warp-IPv6",
-            "settings": {
-                "domainStrategy": "AsIs"
-            },
-            "streamSettings": {
-                "sockopt": {
-                    "dialerProxy": "wireguard",
-                    "domainStrategy": "UseIP",
-                    "happyEyeballs": {
-                        "tryDelayMs": 250,
-                        "prioritizeIPv6": true,
-                        "interleave": 1,
-                        "maxConcurrentTry": 4
-                    }
-                }
-            }
-WEOF
-)
-      ;;
-    ipv4)
-      _warp_main_block=$(cat << 'WEOF'
-            "protocol": "freedom",
-            "tag": "warp-IPv4",
-            "settings": {
-                "domainStrategy": "AsIs"
-            },
-            "streamSettings": {
-                "sockopt": {
-                    "dialerProxy": "wireguard",
-                    "domainStrategy": "UseIP",
-                    "happyEyeballs": {
-                        "tryDelayMs": 250,
-                        "prioritizeIPv6": false,
-                        "interleave": 1,
-                        "maxConcurrentTry": 4
-                    }
-                }
-            }
-WEOF
-)
-      _warp6_block=$(cat << 'WEOF'
-            "protocol": "freedom",
-            "tag": "warp-IPv6",
-            "settings": {
-                "domainStrategy": "UseIPv4"
-            },
-            "streamSettings": {
-                "sockopt": {
-                    "dialerProxy": "wireguard"
-                }
-            }
-WEOF
-)
-      ;;
-    *)
-      # 历史默认：WARP 目标解析固定 IPv4（最稳）
-      _warp_main_block=$(cat << 'WEOF'
-            "protocol": "freedom",
-            "tag": "warp-IPv4",
-            "settings": {
-                "domainStrategy": "UseIPv4"
-            },
-            "streamSettings": {
-                "sockopt": {
-                    "dialerProxy": "wireguard"
-                }
-            }
-WEOF
-)
-      # OpenAI 等显式规则仍可用 warp-IPv6 强制 v6
-      _warp6_block=$(cat << 'WEOF'
-            "protocol": "freedom",
-            "tag": "warp-IPv6",
-            "settings": {
-                "domainStrategy": "UseIPv6"
-            },
-            "streamSettings": {
-                "sockopt": {
-                    "dialerProxy": "wireguard"
-                }
-            }
-WEOF
-)
-      ;;
+    ipv6) _warp6_ds='UseIPv6v4' ;;
+    ipv4) _warp6_ds='UseIPv4v6' ;;
+    *) _warp6_ds='UseIPv6' ;;
   esac
+  if [ -n "$_direct_ds" ]; then
+    _direct_settings=$'            "settings": {\n                "domainStrategy": "'"${_direct_ds}"$'"\n            },'
+  else
+    _direct_settings=""
+  fi
 
   _out4="${CHAT_GPT_OUT_V4:-}"
   _out6="${CHAT_GPT_OUT_V6:-}"
@@ -1461,7 +1330,7 @@ WEOF
   fi
   _out4=${_out4:-direct}
   _out6=${_out6:-direct}
-  # *-warp 始终走 warp-IPv4 标签（实际策略由该 outbound 的 HE/domainStrategy 决定）
+  # *-warp 始终走 warp-IPv4 标签（domainStrategy 由 WARP 优先策略控制）
   _rules=$("$_jq" -c --arg out4 "$_out4" --arg out6 "$_out6" '
     [
       {type:"field", domain:["api.openai.com"], outboundTag:$out4},
@@ -1480,7 +1349,9 @@ WEOF
 {
     "outbounds": [
         {
-${_direct_block}
+            "protocol": "freedom",
+${_direct_settings}
+            "tag": "direct"
         },
         {
             "protocol": "blackhole",
@@ -1520,10 +1391,28 @@ ${_direct_block}
             }
         },
         {
-${_warp_main_block}
+            "protocol": "freedom",
+            "tag": "warp-IPv4",
+            "settings": {
+                "domainStrategy": "${_warp_main_ds}"
+            },
+            "streamSettings": {
+                "sockopt": {
+                    "dialerProxy": "wireguard"
+                }
+            }
         },
         {
-${_warp6_block}
+            "protocol": "freedom",
+            "tag": "warp-IPv6",
+            "settings": {
+                "domainStrategy": "${_warp6_ds}"
+            },
+            "streamSettings": {
+                "sockopt": {
+                    "dialerProxy": "wireguard"
+                }
+            }
         }
     ],
     "routing": {
