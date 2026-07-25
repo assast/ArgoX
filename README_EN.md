@@ -21,6 +21,8 @@
 * * *
 
 ## Update Information
+2026.07.26 v2.0.20 One-click local socks probe for direct/WARP exit (menu item 10 / `argox -s`; optional right after IP preference change)
+
 2026.07.25 v2.0.19 Real IPv6/IPv4 prefer via `UseIPv6v4` / `UseIPv4v6` (Happy Eyeballs is disabled under dialerProxy and looked like IPv4-only)
 
 2026.07.25 v2.0.18 Direct/WARP IPv6 prefer uses Happy Eyeballs connection-level fallback; fix WARP nodes dead on IPv6 prefer

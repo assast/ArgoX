@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # 当前脚本版本号
-VERSION='2.0.19 (2026.07.25)'
+VERSION='2.0.20 (2026.07.26)'
 
 # Github 反代加速代理
 GITHUB_PROXY=('https://hub.glowp.xyz/' 'https://proxy.vvvv.ee/')
@@ -77,8 +77,8 @@ mkdir -p "$TEMP_DIR"
 
 E[0]="Language:\n 1. English (default) \n 2. 简体中文"
 C[0]="${E[0]}"
-E[1]="v2.0.19: Real IPv6/IPv4 prefer via UseIPv6v4/UseIPv4v6 (HE is disabled under dialerProxy and looked like IPv4-only)"
-C[1]="v2.0.19: 真正的 IPv6/IPv4 优先改回 UseIPv6v4/UseIPv4v6（dialerProxy 下 HE 无效，会表现为 IPv4 only）"
+E[1]="v2.0.20: One-click local socks probe for WARP/direct exit (argox -s / menu)"
+C[1]="v2.0.20: 一键本地 socks 探测 WARP/直连出口（argox -s / 菜单）"
 E[2]="Project to create Argo tunnels and Xray specifically for VPS, detailed:[https://github.com/fscarmen/argox]\n Features:\n\t • Allows the creation of Argo tunnels via Token, Json and ad hoc methods. User can easily obtain the json at https://fscarmen.cloudflare.now.cc .\n\t • Extremely fast installation method, saving users time.\n\t • Support system: Ubuntu, Debian, CentOS, Alpine and Arch Linux 3.\n\t • Support architecture: AMD,ARM and s390x\n"
 C[2]="本项目专为 VPS 添加 Argo 隧道及 Xray,详细说明: [https://github.com/fscarmen/argox]\n 脚本特点:\n\t • 允许通过 Token, Json 及 临时方式来创建 Argo 隧道,用户通过以下网站轻松获取 json: https://fscarmen.cloudflare.now.cc\n\t • 极速安装方式,大大节省用户时间\n\t • 智能判断操作系统: Ubuntu 、Debian 、CentOS 、Alpine 和 Arch Linux,请务必选择 LTS 系统\n\t • 支持硬件结构类型: AMD 和 ARM\n"
 E[3]="Input errors up to 5 times.The script is aborted."
@@ -409,6 +409,36 @@ E[165]="WARP"
 C[165]="WARP"
 E[166]="Direct+WARP"
 C[166]="直连+WARP"
+E[167]="Probe outbound exit via local socks (argox -s)"
+C[167]="一键探测出站出口 (argox -s)"
+E[168]="Probing outbound via temporary local socks (not VPS native curl -6)..."
+C[168]="正在通过临时本地 socks 探测出站（不是 VPS 本机 curl -6）..."
+E[169]="Config: direct prefer=\${_cur_direct} (\${_ds_direct}) | WARP prefer=\${_cur_warp} (\${_ds_warp})"
+C[169]="配置：直连优先=\${_cur_direct} (\${_ds_direct}) | WARP 优先=\${_cur_warp} (\${_ds_warp})"
+E[170]="Native VPS IPv4: \${_ip}"
+C[170]="VPS 原生 IPv4：\${_ip}"
+E[171]="Native VPS IPv6: \${_ip}"
+C[171]="VPS 原生 IPv6：\${_ip}"
+E[172]="Native VPS IPv6: unavailable (this does NOT mean WARP IPv6 prefer failed)"
+C[172]="VPS 原生 IPv6：不可用（这不代表 WARP IPv6 优先失败）"
+E[173]="Via WARP dual-stack site: \${_ip}"
+C[173]="经 WARP 双栈站出口：\${_ip}"
+E[174]="Via WARP IPv6-only site: \${_ip}"
+C[174]="经 WARP 纯 IPv6 站：\${_ip}"
+E[175]="Via direct dual-stack site: \${_ip}"
+C[175]="经直连双栈站出口：\${_ip}"
+E[176]="Via direct IPv6-only site: \${_ip}"
+C[176]="经直连纯 IPv6 站：\${_ip}"
+E[177]="Probe failed: \${_what}"
+C[177]="探测失败：\${_what}"
+E[178]="Hint: dual-stack success + IPv6-only fail means path is up but target IPv6 is weak; try WARP auto/IPv4 prefer for stability."
+C[178]="提示：双栈成功但纯 IPv6 失败 = 链路可用但目标 IPv6 不稳；可把 WARP 改回自动/IPv4 优先以求稳定。"
+E[179]="Hint: all WARP probes failed — check account/endpoint (argox -p / argox -w), not just IP preference."
+C[179]="提示：WARP 探测全失败 — 请检查账号/Endpoint（argox -p / argox -w），不只是 IP 优先策略。"
+E[180]="Probe finished."
+C[180]="探测完成。"
+E[181]="Run outbound probe now? [y/N]:"
+C[181]="是否立即探测出站出口？ [y/N]:"
 
 # 自定义字体彩色，read 函数
 warning() { echo -e "\033[31m\033[01m$*\033[0m"; }         # 红色
@@ -1024,6 +1054,184 @@ probe_warp_exit_ip() {
   return 0
 }
 
+# 通过临时 socks 探测指定 outbound 标签对 URL 列表的可达性
+# $1=outboundTag  $2...=urls；成功把 IP/响应写入 PROBED_OUTBOUND_IP 并返回 0
+_probe_via_socks_tag() {
+  local _tag="$1"; shift
+  local _jq _xray _cfg _port _pid _url _socks _ip _resp
+  local -a _urls=("$@")
+  PROBED_OUTBOUND_IP=''
+  _jq=$(_jq_bin 2>/dev/null) || return 1
+  _xray=''
+  [ -x "$WORK_DIR/xray" ] && _xray="$WORK_DIR/xray"
+  [ -z "$_xray" ] && [ -x "$TEMP_DIR/xray" ] && _xray="$TEMP_DIR/xray"
+  [ -n "$_xray" ] || return 1
+  [ -s "$WORK_DIR/outbound.json" ] || return 1
+  [ -n "$_tag" ] || return 1
+
+  mkdir -p "$TEMP_DIR" 2>/dev/null || true
+  _port=$((18000 + RANDOM % 1000))
+  _cfg="$TEMP_DIR/ob-probe-$$-${_tag}.json"
+  "$_jq" -n \
+    --slurpfile ob "$WORK_DIR/outbound.json" \
+    --argjson port "$_port" \
+    --arg tag "$_tag" '
+    ($ob[0].outbounds // []) as $outs
+    | {
+        log: {loglevel: "none"},
+        inbounds: [{
+          listen: "127.0.0.1",
+          port: $port,
+          protocol: "socks",
+          settings: {udp: true, auth: "noauth"},
+          tag: "probe-in"
+        }],
+        outbounds: (
+          if $tag == "direct" then
+            [ $outs[] | select(.tag == "direct") ]
+            + [{protocol:"freedom", tag:"direct-fallback"}]
+          else
+            [ $outs[] | select(.tag == "wireguard" or .tag == $tag) ]
+            + [{protocol:"freedom", tag:"direct"}]
+          end
+        ),
+        routing: {
+          domainStrategy: "AsIs",
+          rules: [{type:"field", inboundTag:["probe-in"], outboundTag:$tag}]
+        }
+      }
+  ' > "$_cfg" 2>/dev/null || return 1
+
+  "$_xray" run -c "$_cfg" >/dev/null 2>&1 &
+  _pid=$!
+  sleep 1
+  if ! kill -0 "$_pid" 2>/dev/null; then
+    rm -f "$_cfg"
+    return 1
+  fi
+
+  _socks="127.0.0.1:${_port}"
+  _ip=''
+  for _url in "${_urls[@]}"; do
+    _resp=''
+    if command -v curl >/dev/null 2>&1; then
+      _resp=$(curl -sS --max-time 10 --proxy "socks5h://${_socks}" "$_url" 2>/dev/null | tr -d '[:space:]')
+    else
+      _resp=$(wget -qO- --timeout=10 -e "use_proxy=yes" -e "https_proxy=socks5h://${_socks}" "$_url" 2>/dev/null | tr -d '[:space:]')
+    fi
+    # IPv4 / IPv6 粗校验
+    if [[ "$_resp" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+       || [[ "$_resp" =~ ^[0-9a-fA-F:]+$ && "$_resp" == *:* ]]; then
+      _ip="$_resp"
+      break
+    fi
+  done
+
+  kill "$_pid" 2>/dev/null || true
+  wait "$_pid" 2>/dev/null || true
+  rm -f "$_cfg"
+  [ -n "$_ip" ] || return 1
+  PROBED_OUTBOUND_IP="$_ip"
+  return 0
+}
+
+# 一键方案 B：本地临时 socks 探测直连/WARP 出口（与 VPS 本机 curl -6 无关）
+probe_outbound_exit() {
+  local _jq _cur_direct _cur_warp _ds_direct _ds_warp _ip _what
+  local -a _dual_urls _v6_urls
+
+  [ ! -d "$WORK_DIR" ] && error " $(text 39) "
+  [ ! -s "$WORK_DIR/outbound.json" ] && error " $(text 39) "
+  _jq=$(_jq_bin) || error " $(text 39) "
+
+  _cur_direct=$(outbound_prefer_label "$(get_outbound_prefer direct)")
+  _cur_warp=$(outbound_prefer_label "$(get_outbound_prefer warp)")
+  _ds_direct=$("$_jq" -r '.outbounds[]? | select(.tag=="direct") | .settings.domainStrategy // "AsIs(default)"' "$WORK_DIR/outbound.json" 2>/dev/null | head -1)
+  _ds_warp=$("$_jq" -r '.outbounds[]? | select(.tag=="warp-IPv4") | .settings.domainStrategy // "AsIs(default)"' "$WORK_DIR/outbound.json" 2>/dev/null | head -1)
+  _ds_direct=${_ds_direct:-AsIs(default)}
+  _ds_warp=${_ds_warp:-AsIs(default)}
+
+  info "\n $(text 168) "
+  info " $(text 169) "
+
+  # 1) 本机原生（帮助区分 curl -6 失败）
+  _ip=''
+  if command -v curl >/dev/null 2>&1; then
+    _ip=$(curl -4 -sS --max-time 5 https://api.ipify.org 2>/dev/null | tr -d '[:space:]')
+  else
+    _ip=$(wget -4 -qO- --timeout=5 https://api.ipify.org 2>/dev/null | tr -d '[:space:]')
+  fi
+  if [ -n "$_ip" ]; then
+    info " $(text 170) "
+  else
+    _what='native IPv4' && warning " $(text 177) "
+  fi
+
+  _ip=''
+  if command -v curl >/dev/null 2>&1; then
+    _ip=$(curl -6 -sS --max-time 5 https://api64.ipify.org 2>/dev/null | tr -d '[:space:]')
+  else
+    _ip=$(wget -6 -qO- --timeout=5 https://api64.ipify.org 2>/dev/null | tr -d '[:space:]')
+  fi
+  if [ -n "$_ip" ]; then
+    info " $(text 171) "
+  else
+    warning " $(text 172) "
+  fi
+
+  _dual_urls=(
+    'https://api64.ipify.org'
+    'https://ifconfig.co/ip'
+    'https://api.ipify.org'
+  )
+  _v6_urls=(
+    'https://ipv6.icanhazip.com'
+    'https://api6.ipify.org'
+  )
+
+  # 2) 经 WARP（warp-IPv4 标签，策略已含 UseIPv6v4 等）
+  local _warp_dual_ok=false _warp_v6_ok=false
+  if _probe_via_socks_tag 'warp-IPv4' "${_dual_urls[@]}"; then
+    _ip="$PROBED_OUTBOUND_IP"
+    info " $(text 173) "
+    _warp_dual_ok=true
+  else
+    _what='WARP dual-stack' && warning " $(text 177) "
+  fi
+  if _probe_via_socks_tag 'warp-IPv4' "${_v6_urls[@]}"; then
+    _ip="$PROBED_OUTBOUND_IP"
+    info " $(text 174) "
+    _warp_v6_ok=true
+  else
+    _what='WARP IPv6-only' && warning " $(text 177) "
+  fi
+
+  # 3) 经直连
+  local _dir_dual_ok=false _dir_v6_ok=false
+  if _probe_via_socks_tag 'direct' "${_dual_urls[@]}"; then
+    _ip="$PROBED_OUTBOUND_IP"
+    info " $(text 175) "
+    _dir_dual_ok=true
+  else
+    _what='direct dual-stack' && warning " $(text 177) "
+  fi
+  if _probe_via_socks_tag 'direct' "${_v6_urls[@]}"; then
+    _ip="$PROBED_OUTBOUND_IP"
+    info " $(text 176) "
+    _dir_v6_ok=true
+  else
+    _what='direct IPv6-only' && warning " $(text 177) "
+  fi
+
+  if $_warp_dual_ok && ! $_warp_v6_ok; then
+    hint " $(text 178) "
+  fi
+  if ! $_warp_dual_ok && ! $_warp_v6_ok; then
+    hint " $(text 179) "
+  fi
+  info " $(text 180) \n"
+}
+
 # 更换 WARP Endpoint（不换账号；有时会换出口 PoP，不保证）
 change_warp_endpoint() {
   local _jq _cur _input _new _old _i _old_ip _new_ip
@@ -1529,7 +1737,11 @@ change_outbound_prefer() {
     info "\n Xray $(text 28) $(text 37) \n"
   else
     warning "\n Xray $(text 27) $(text 38) \n"
+    return 0
   fi
+  local _probe_now
+  reading " $(text 181) " _probe_now
+  [[ "${_probe_now,,}" =~ ^y(es)?$ ]] && probe_outbound_exit
 }
 
 # 读取或更新 custom 文件中的 key=value（可用 . $CUSTOM_FILE 批量加载）
@@ -5589,11 +5801,12 @@ menu_setting() {
     OPTION[7]="7 .  $(text 128)"
     OPTION[8]="8 .  $(text 132)"
     OPTION[9]="9 .  $(text 151)"
-    OPTION[10]="10.  $(text 31)"
-    OPTION[11]="11.  $(text 32)"
-    OPTION[12]="12.  $(text 33)"
-    OPTION[13]="13.  $(text 51)"
-    OPTION[14]="14.  $(text 57)"
+    OPTION[10]="10.  $(text 167)"
+    OPTION[11]="11.  $(text 31)"
+    OPTION[12]="12.  $(text 32)"
+    OPTION[13]="13.  $(text 33)"
+    OPTION[14]="14.  $(text 51)"
+    OPTION[15]="15.  $(text 57)"
 
     ACTION[1]() { export_list; exit 0; }
     [[ ${STATUS[0]} = "$(text 28)" ]] &&
@@ -5624,11 +5837,12 @@ menu_setting() {
     ACTION[7]() { change_warp_endpoint; exit; }
     ACTION[8]() { renew_warp_account; exit; }
     ACTION[9]() { change_outbound_prefer; exit; }
-    ACTION[10]() { version; exit; }
-    ACTION[11]() { bash <(wget --no-check-certificate -qO- ${GH_PROXY}https://raw.githubusercontent.com/ylx2016/Linux-NetSpeed/master/tcp.sh); exit; }
-    ACTION[12]() { uninstall; exit; }
-    ACTION[13]() { bash <(wget --no-check-certificate -qO- ${GH_PROXY}https://raw.githubusercontent.com/fscarmen/sing-box/main/sing-box.sh) -$L; exit; }
-    ACTION[14]() { bash <(wget --no-check-certificate -qO- ${GH_PROXY}https://raw.githubusercontent.com/fscarmen/sba/main/sba.sh) -$L; exit; }
+    ACTION[10]() { probe_outbound_exit; exit; }
+    ACTION[11]() { version; exit; }
+    ACTION[12]() { bash <(wget --no-check-certificate -qO- ${GH_PROXY}https://raw.githubusercontent.com/ylx2016/Linux-NetSpeed/master/tcp.sh); exit; }
+    ACTION[13]() { uninstall; exit; }
+    ACTION[14]() { bash <(wget --no-check-certificate -qO- ${GH_PROXY}https://raw.githubusercontent.com/fscarmen/sing-box/main/sing-box.sh) -$L; exit; }
+    ACTION[15]() { bash <(wget --no-check-certificate -qO- ${GH_PROXY}https://raw.githubusercontent.com/fscarmen/sba/main/sba.sh) -$L; exit; }
 
   else
     OPTION[1]="1.  $(text 77)"
@@ -5881,7 +6095,7 @@ unset _NEED_RESTART_XRAY _NEED_RESTART_ARGO _NEED_RELOAD_NGINX _NEED_DAEMON_RELO
 [[ "${*,,}" =~ '-e'|'-k' ]] && L=E
 [[ "${*,,}" =~ '-c'|'-b'|'-l' ]] && L=C
 
-while getopts ":AaXxTtDdUuNnVvBbRrWwPpIiF:f:KkLl" OPTNAME; do
+while getopts ":AaXxTtDdUuNnVvBbRrWwPpIiSsF:f:KkLl" OPTNAME; do
   case "${OPTNAME,,}" in
     a ) select_language; check_system_info; check_install
         [ "${STATUS[0]}" = "$(text 28)" ] && {
@@ -5913,6 +6127,7 @@ while getopts ":AaXxTtDdUuNnVvBbRrWwPpIiF:f:KkLl" OPTNAME; do
     p ) select_language; check_system_info; check_install; change_warp_endpoint; exit 0 ;;
     w ) select_language; check_system_info; check_install; renew_warp_account; exit 0 ;;
     i ) select_language; check_system_info; check_install; change_outbound_prefer; exit 0 ;;
+    s ) select_language; check_system_info; check_install; probe_outbound_exit; exit 0 ;;
     u ) select_language; check_system_info; uninstall; exit 0;;
     n ) select_language; check_system_info; export_list; exit 0 ;;
     v ) select_language; check_system_info; check_arch; version; exit 0;;

@@ -20,6 +20,8 @@
 
 * * *
 ## 更新信息
+2026.07.26 v2.0.20 一键本地 socks 探测直连/WARP 出口（菜单第 10 项 / `argox -s`；改完 IP 优先后也可立即探测）
+
 2026.07.25 v2.0.19 真正的 IPv6/IPv4 优先改回 `UseIPv6v4` / `UseIPv4v6`（`dialerProxy` 下 Happy Eyeballs 无效，会表现为 IPv4 only）
 
 2026.07.25 v2.0.18 直连/WARP 的 IPv6 优先改用 Happy Eyeballs 连接级回落，修复 WARP 选 IPv6 后节点不通
