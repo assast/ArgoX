@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # 当前脚本版本号
-VERSION='2.0.14 (2026.07.24)'
+VERSION='2.0.15 (2026.07.25)'
 
 # Github 反代加速代理
 GITHUB_PROXY=('https://hub.glowp.xyz/' 'https://proxy.vvvv.ee/')
@@ -77,8 +77,8 @@ mkdir -p "$TEMP_DIR"
 
 E[0]="Language:\n 1. English (default) \n 2. 简体中文"
 C[0]="${E[0]}"
-E[1]="v2.0.14: Harder Argo/Xray auto-start with diagnostics; always export node info from config even if Argo is down"
-C[1]="v2.0.14: 加强 Argo/Xray 自动拉起与失败诊断；服务未启动时仍从配置输出节点信息"
+E[1]="v2.0.15: Menu / argox -i to switch outbound IP preference (auto / IPv4 / IPv6)"
+C[1]="v2.0.15: 菜单 / argox -i 可切换出站 IP 优先（自动 / IPv4 / IPv6）"
 E[2]="Project to create Argo tunnels and Xray specifically for VPS, detailed:[https://github.com/fscarmen/argox]\n Features:\n\t • Allows the creation of Argo tunnels via Token, Json and ad hoc methods. User can easily obtain the json at https://fscarmen.cloudflare.now.cc .\n\t • Extremely fast installation method, saving users time.\n\t • Support system: Ubuntu, Debian, CentOS, Alpine and Arch Linux 3.\n\t • Support architecture: AMD,ARM and s390x\n"
 C[2]="本项目专为 VPS 添加 Argo 隧道及 Xray,详细说明: [https://github.com/fscarmen/argox]\n 脚本特点:\n\t • 允许通过 Token, Json 及 临时方式来创建 Argo 隧道,用户通过以下网站轻松获取 json: https://fscarmen.cloudflare.now.cc\n\t • 极速安装方式,大大节省用户时间\n\t • 智能判断操作系统: Ubuntu 、Debian 、CentOS 、Alpine 和 Arch Linux,请务必选择 LTS 系统\n\t • 支持硬件结构类型: AMD 和 ARM\n"
 E[3]="Input errors up to 5 times.The script is aborted."
@@ -377,6 +377,22 @@ E[149]="Service diagnostics (\${_app}):"
 C[149]="服务诊断信息 (\${_app}):"
 E[150]="Hint: check binary, unit ExecStart, tunnel token/json, and whether Nginx is listening for Try tunnel."
 C[150]="提示：请检查二进制、unit 的 ExecStart、隧道 Token/Json，以及 Try 隧道所需的 Nginx 是否在监听。"
+E[151]="Change outbound IP preference (argox -i)"
+C[151]="切换出站 IP 优先 (argox -i)"
+E[152]="Current outbound IP preference: \${_cur}"
+C[152]="当前出站 IP 优先：\${_cur}"
+E[153]="Auto (system default)"
+C[153]="自动（系统默认）"
+E[154]="Prefer IPv4"
+C[154]="IPv4 优先"
+E[155]="Prefer IPv6"
+C[155]="IPv6 优先"
+E[156]="Select outbound IP preference:"
+C[156]="请选择出站 IP 优先策略:"
+E[157]="Outbound IP preference updated: \${_old} -> \${_new}. Restarting Xray to apply."
+C[157]="出站 IP 优先已更新：\${_old} -> \${_new}。正在重启 Xray 使配置生效。"
+E[158]="Outbound IP preference unchanged."
+C[158]="出站 IP 优先未变更。"
 
 # 自定义字体彩色，read 函数
 warning() { echo -e "\033[31m\033[01m$*\033[0m"; }         # 红色
@@ -1182,9 +1198,33 @@ renew_warp_account() {
   fi
 }
 
+# 读取出站 IP 优先策略：auto | ipv4 | ipv6（custom.outboundPrefer / 环境变量 OUTBOUND_PREFER）
+get_outbound_prefer() {
+  local _p
+  if [ -n "${OUTBOUND_PREFER:-}" ]; then
+    _p="$OUTBOUND_PREFER"
+  elif [ -s "$CUSTOM_FILE" ]; then
+    _p=$(awk -F= '/^outboundPrefer=/{print $2; exit}' "$CUSTOM_FILE" 2>/dev/null)
+  fi
+  case "${_p,,}" in
+    ipv4|v4|4) printf '%s' 'ipv4' ;;
+    ipv6|v6|6) printf '%s' 'ipv6' ;;
+    *) printf '%s' 'auto' ;;
+  esac
+}
+
+# 策略显示名（依赖 get_outbound_prefer）
+outbound_prefer_label() {
+  case "${1:-$(get_outbound_prefer)}" in
+    ipv4) text 154 ;;
+    ipv6) text 155 ;;
+    *) text 153 ;;
+  esac
+}
+
 # 根据当前 inbound.json 重写 outbound.json（独立 WARP + inboundTag 分流）
 write_outbound_json() {
-  local _jq _out4 _out6 _rules _rsv1 _rsv2 _rsv3 _ep _mtu _ka
+  local _jq _out4 _out6 _rules _rsv1 _rsv2 _rsv3 _ep _mtu _ka _prefer _warp_exit_tag _direct_settings
   _jq=$(_jq_bin) || return 1
 
   ensure_warp_credentials || true
@@ -1198,6 +1238,23 @@ write_outbound_json() {
   IFS=',' read -r _rsv1 _rsv2 _rsv3 <<< "${WARP_RESERVED}"
   _rsv1=${_rsv1:-78}; _rsv2=${_rsv2:-135}; _rsv3=${_rsv3:-76}
 
+  # 出站 IP 优先：影响 direct 的 domainStrategy 与 *-warp 入站默认 WARP 出口族
+  _prefer=$(get_outbound_prefer)
+  case "$_prefer" in
+    ipv6)
+      _direct_settings=$'            "settings": {\n                "domainStrategy": "UseIPv6v4"\n            },'
+      _warp_exit_tag="warp-IPv6"
+      ;;
+    ipv4)
+      _direct_settings=$'            "settings": {\n                "domainStrategy": "UseIPv4v6"\n            },'
+      _warp_exit_tag="warp-IPv4"
+      ;;
+    *)
+      _direct_settings=""
+      _warp_exit_tag="warp-IPv4"
+      ;;
+  esac
+
   _out4="${CHAT_GPT_OUT_V4:-}"
   _out6="${CHAT_GPT_OUT_V6:-}"
   # 已安装场景：若未设置，沿用现有 outbound 的 OpenAI 路由；否则默认 direct
@@ -1209,14 +1266,14 @@ write_outbound_json() {
   fi
   _out4=${_out4:-direct}
   _out6=${_out6:-direct}
-  _rules=$("$_jq" -c --arg out4 "$_out4" --arg out6 "$_out6" '
+  _rules=$("$_jq" -c --arg out4 "$_out4" --arg out6 "$_out6" --arg warp "$_warp_exit_tag" '
     [
       {type:"field", domain:["api.openai.com"], outboundTag:$out4},
       {type:"field", domain:["geosite:openai"], outboundTag:$out6}
     ]
     + [.inbounds[]
         | select((.tag | split(" ")[-1]) | endswith("-warp"))
-        | {type:"field", inboundTag:[.tag], outboundTag:"warp-IPv4"}]
+        | {type:"field", inboundTag:[.tag], outboundTag:$warp}]
     + [.inbounds[]
         | select((.tag | split(" ")[-1]) | endswith("-warp") | not)
         | {type:"field", inboundTag:[.tag], outboundTag:"direct"}]
@@ -1228,6 +1285,7 @@ write_outbound_json() {
     "outbounds": [
         {
             "protocol": "freedom",
+${_direct_settings}
             "tag": "direct"
         },
         {
@@ -1298,6 +1356,59 @@ write_outbound_json() {
     }
 }
 EOF
+}
+
+# 菜单 / argox -i：切换出站 IP 优先（写入 custom 并重写 outbound）
+change_outbound_prefer() {
+  local _old _new _input _old_label _new_label _cur
+
+  [ ! -d "$WORK_DIR" ] && error " $(text 39) "
+  [ ! -s "$WORK_DIR/inbound.json" ] && error " $(text 39) "
+
+  _old=$(get_outbound_prefer)
+  _cur=$(outbound_prefer_label "$_old")
+  hint "\n $(text 152) \n"
+  hint " 1. $(text 153) "
+  hint " 2. $(text 154) "
+  hint " 3. $(text 155) "
+  reading "\n $(text 156) " _input
+
+  case "$_input" in
+    1) _new=auto ;;
+    2) _new=ipv4 ;;
+    3) _new=ipv6 ;;
+    '') info " $(text 158) "; return 0 ;;
+    *)
+      case "${_input,,}" in
+        auto|0) _new=auto ;;
+        ipv4|v4|4) _new=ipv4 ;;
+        ipv6|v6|6) _new=ipv6 ;;
+        *) info " $(text 158) "; return 0 ;;
+      esac
+      ;;
+  esac
+
+  if [ "$_new" = "$_old" ]; then
+    info " $(text 158) "
+    return 0
+  fi
+
+  OUTBOUND_PREFER="$_new"
+  write_custom 'outboundPrefer' "$_new"
+  write_outbound_json || error " $(text 38) "
+
+  _old_label=$(outbound_prefer_label "$_old")
+  _new_label=$(outbound_prefer_label "$_new")
+  _old="$_old_label"
+  _new="$_new_label"
+  info " $(text 157) "
+  cmd_systemctl restart xray
+  sleep 2
+  if cmd_systemctl status xray &>/dev/null; then
+    info "\n Xray $(text 28) $(text 37) \n"
+  else
+    warning "\n Xray $(text 27) $(text 38) \n"
+  fi
 }
 
 # 读取或更新 custom 文件中的 key=value（可用 . $CUSTOM_FILE 批量加载）
@@ -3376,6 +3487,7 @@ install_argox() {
   write_custom 'publicKey' "${REALITY_PUBLIC:-__KEY_UNSET__}"
   write_custom 'cdn' "${SERVER:-__CDN_UNSET__}"
   write_custom 'cdnPort' "${SERVER_PORT:-443}"
+  write_custom 'outboundPrefer' "$(get_outbound_prefer)"
   [ -n "$ARGO_DOMAIN" ] && write_custom 'argoDomain' "$ARGO_DOMAIN"
   [ -s "$VARIABLE_FILE" ] && cp $VARIABLE_FILE $WORK_DIR/
 
@@ -5354,11 +5466,12 @@ menu_setting() {
     OPTION[6]="6 .  $(text 95)"
     OPTION[7]="7 .  $(text 128)"
     OPTION[8]="8 .  $(text 132)"
-    OPTION[9]="9 .  $(text 31)"
-    OPTION[10]="10.  $(text 32)"
-    OPTION[11]="11.  $(text 33)"
-    OPTION[12]="12.  $(text 51)"
-    OPTION[13]="13.  $(text 57)"
+    OPTION[9]="9 .  $(text 151)"
+    OPTION[10]="10.  $(text 31)"
+    OPTION[11]="11.  $(text 32)"
+    OPTION[12]="12.  $(text 33)"
+    OPTION[13]="13.  $(text 51)"
+    OPTION[14]="14.  $(text 57)"
 
     ACTION[1]() { export_list; exit 0; }
     [[ ${STATUS[0]} = "$(text 28)" ]] &&
@@ -5388,11 +5501,12 @@ menu_setting() {
     ACTION[6]() { change_protocols; exit; }
     ACTION[7]() { change_warp_endpoint; exit; }
     ACTION[8]() { renew_warp_account; exit; }
-    ACTION[9]() { version; exit; }
-    ACTION[10]() { bash <(wget --no-check-certificate -qO- ${GH_PROXY}https://raw.githubusercontent.com/ylx2016/Linux-NetSpeed/master/tcp.sh); exit; }
-    ACTION[11]() { uninstall; exit; }
-    ACTION[12]() { bash <(wget --no-check-certificate -qO- ${GH_PROXY}https://raw.githubusercontent.com/fscarmen/sing-box/main/sing-box.sh) -$L; exit; }
-    ACTION[13]() { bash <(wget --no-check-certificate -qO- ${GH_PROXY}https://raw.githubusercontent.com/fscarmen/sba/main/sba.sh) -$L; exit; }
+    ACTION[9]() { change_outbound_prefer; exit; }
+    ACTION[10]() { version; exit; }
+    ACTION[11]() { bash <(wget --no-check-certificate -qO- ${GH_PROXY}https://raw.githubusercontent.com/ylx2016/Linux-NetSpeed/master/tcp.sh); exit; }
+    ACTION[12]() { uninstall; exit; }
+    ACTION[13]() { bash <(wget --no-check-certificate -qO- ${GH_PROXY}https://raw.githubusercontent.com/fscarmen/sing-box/main/sing-box.sh) -$L; exit; }
+    ACTION[14]() { bash <(wget --no-check-certificate -qO- ${GH_PROXY}https://raw.githubusercontent.com/fscarmen/sba/main/sba.sh) -$L; exit; }
 
   else
     OPTION[1]="1.  $(text 77)"
@@ -5645,7 +5759,7 @@ unset _NEED_RESTART_XRAY _NEED_RESTART_ARGO _NEED_RELOAD_NGINX _NEED_DAEMON_RELO
 [[ "${*,,}" =~ '-e'|'-k' ]] && L=E
 [[ "${*,,}" =~ '-c'|'-b'|'-l' ]] && L=C
 
-while getopts ":AaXxTtDdUuNnVvBbRrWwPpF:f:KkLl" OPTNAME; do
+while getopts ":AaXxTtDdUuNnVvBbRrWwPpIiF:f:KkLl" OPTNAME; do
   case "${OPTNAME,,}" in
     a ) select_language; check_system_info; check_install
         [ "${STATUS[0]}" = "$(text 28)" ] && {
@@ -5676,6 +5790,7 @@ while getopts ":AaXxTtDdUuNnVvBbRrWwPpF:f:KkLl" OPTNAME; do
     r ) select_language; check_system_info; check_install; change_protocols; exit 0 ;;
     p ) select_language; check_system_info; check_install; change_warp_endpoint; exit 0 ;;
     w ) select_language; check_system_info; check_install; renew_warp_account; exit 0 ;;
+    i ) select_language; check_system_info; check_install; change_outbound_prefer; exit 0 ;;
     u ) select_language; check_system_info; uninstall; exit 0;;
     n ) select_language; check_system_info; export_list; exit 0 ;;
     v ) select_language; check_system_info; check_arch; version; exit 0;;

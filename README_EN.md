@@ -21,6 +21,8 @@
 * * *
 
 ## Update Information
+2026.07.25 v2.0.15 Menu / `argox -i` switches outbound IP preference: auto / prefer IPv4 / prefer IPv6 (persisted in `custom`, rewrites `outbound.json`)
+
 2026.07.24 v2.0.14 1. Multi-try auto-start of Argo/Xray when viewing nodes, with failure diagnostics; 2. Still export node info from local config if services stay down; 3. Ensure Nginx is up before starting Try tunnels
 
 2026.07.24 v2.0.13 1. Argo/Xray systemd units use `Restart=always` without start-rate limit so crashed services come back; 2. Viewing node info auto-starts stopped services (no more press y); 3. Fall back to cached node list if auto-start fails; 4. Existing installs migrate unit config automatically
