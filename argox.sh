@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # 当前脚本版本号
-VERSION='2.0.15 (2026.07.25)'
+VERSION='2.0.17 (2026.07.25)'
 
 # Github 反代加速代理
 GITHUB_PROXY=('https://hub.glowp.xyz/' 'https://proxy.vvvv.ee/')
@@ -77,8 +77,8 @@ mkdir -p "$TEMP_DIR"
 
 E[0]="Language:\n 1. English (default) \n 2. 简体中文"
 C[0]="${E[0]}"
-E[1]="v2.0.15: Menu / argox -i to switch outbound IP preference (auto / IPv4 / IPv6)"
-C[1]="v2.0.15: 菜单 / argox -i 可切换出站 IP 优先（自动 / IPv4 / IPv6）"
+E[1]="v2.0.17: Separate outbound IP preference for direct and WARP nodes"
+C[1]="v2.0.17: 直连与 WARP 出站 IP 优先策略可分开设置"
 E[2]="Project to create Argo tunnels and Xray specifically for VPS, detailed:[https://github.com/fscarmen/argox]\n Features:\n\t • Allows the creation of Argo tunnels via Token, Json and ad hoc methods. User can easily obtain the json at https://fscarmen.cloudflare.now.cc .\n\t • Extremely fast installation method, saving users time.\n\t • Support system: Ubuntu, Debian, CentOS, Alpine and Arch Linux 3.\n\t • Support architecture: AMD,ARM and s390x\n"
 C[2]="本项目专为 VPS 添加 Argo 隧道及 Xray,详细说明: [https://github.com/fscarmen/argox]\n 脚本特点:\n\t • 允许通过 Token, Json 及 临时方式来创建 Argo 隧道,用户通过以下网站轻松获取 json: https://fscarmen.cloudflare.now.cc\n\t • 极速安装方式,大大节省用户时间\n\t • 智能判断操作系统: Ubuntu 、Debian 、CentOS 、Alpine 和 Arch Linux,请务必选择 LTS 系统\n\t • 支持硬件结构类型: AMD 和 ARM\n"
 E[3]="Input errors up to 5 times.The script is aborted."
@@ -379,20 +379,36 @@ E[150]="Hint: check binary, unit ExecStart, tunnel token/json, and whether Nginx
 C[150]="提示：请检查二进制、unit 的 ExecStart、隧道 Token/Json，以及 Try 隧道所需的 Nginx 是否在监听。"
 E[151]="Change outbound IP preference (argox -i)"
 C[151]="切换出站 IP 优先 (argox -i)"
-E[152]="Current outbound IP preference: \${_cur}"
-C[152]="当前出站 IP 优先：\${_cur}"
+E[152]="Current: direct=\${_cur_direct} | WARP=\${_cur_warp}"
+C[152]="当前：直连=\${_cur_direct} | WARP=\${_cur_warp}"
 E[153]="Auto (system default)"
 C[153]="自动（系统默认）"
 E[154]="Prefer IPv4"
 C[154]="IPv4 优先"
 E[155]="Prefer IPv6"
 C[155]="IPv6 优先"
-E[156]="Select outbound IP preference:"
-C[156]="请选择出站 IP 优先策略:"
-E[157]="Outbound IP preference updated: \${_old} -> \${_new}. Restarting Xray to apply."
-C[157]="出站 IP 优先已更新：\${_old} -> \${_new}。正在重启 Xray 使配置生效。"
+E[156]="Select IP preference:"
+C[156]="请选择 IP 优先策略:"
+E[157]="Outbound IP preference updated (\${_scope}): \${_old} -> \${_new}. Restarting Xray to apply."
+C[157]="出站 IP 优先已更新（\${_scope}）：\${_old} -> \${_new}。正在重启 Xray 使配置生效。"
 E[158]="Outbound IP preference unchanged."
 C[158]="出站 IP 优先未变更。"
+E[159]="No working public IPv6 detected on this VPS. Prefer IPv6 for direct may fall back to IPv4 or fail for some sites."
+C[159]="未检测到可用的公网 IPv6。直连选 IPv6 优先时部分站点可能回落 IPv4 或仍失败。"
+E[160]="Select target to change:"
+C[160]="请选择要修改的目标:"
+E[161]="Direct nodes (native exit)"
+C[161]="直连节点（原生出口）"
+E[162]="WARP nodes (via WARP)"
+C[162]="WARP 节点（经 WARP 出口）"
+E[163]="Both direct and WARP"
+C[163]="直连与 WARP 同时设置"
+E[164]="Direct"
+C[164]="直连"
+E[165]="WARP"
+C[165]="WARP"
+E[166]="Direct+WARP"
+C[166]="直连+WARP"
 
 # 自定义字体彩色，read 函数
 warning() { echo -e "\033[31m\033[01m$*\033[0m"; }         # 红色
@@ -1198,33 +1214,77 @@ renew_warp_account() {
   fi
 }
 
-# 读取出站 IP 优先策略：auto | ipv4 | ipv6（custom.outboundPrefer / 环境变量 OUTBOUND_PREFER）
-get_outbound_prefer() {
-  local _p
-  if [ -n "${OUTBOUND_PREFER:-}" ]; then
-    _p="$OUTBOUND_PREFER"
-  elif [ -s "$CUSTOM_FILE" ]; then
-    _p=$(awk -F= '/^outboundPrefer=/{print $2; exit}' "$CUSTOM_FILE" 2>/dev/null)
-  fi
-  case "${_p,,}" in
+# 归一化出站 IP 优先策略：auto | ipv4 | ipv6
+_normalize_outbound_prefer() {
+  case "${1,,}" in
     ipv4|v4|4) printf '%s' 'ipv4' ;;
     ipv6|v6|6) printf '%s' 'ipv6' ;;
     *) printf '%s' 'auto' ;;
   esac
 }
 
-# 策略显示名（依赖 get_outbound_prefer）
+# 读取出站 IP 优先：$1 = direct | warp
+# 优先独立键；兼容旧版 outboundPrefer / OUTBOUND_PREFER
+get_outbound_prefer() {
+  local _scope="${1:-direct}" _p=''
+  case "$_scope" in
+    warp)
+      if [ -n "${OUTBOUND_PREFER_WARP:-}" ]; then
+        _p="$OUTBOUND_PREFER_WARP"
+      elif [ -s "$CUSTOM_FILE" ]; then
+        _p=$(awk -F= '/^outboundPreferWarp=/{print $2; exit}' "$CUSTOM_FILE" 2>/dev/null)
+      fi
+      ;;
+    *)
+      if [ -n "${OUTBOUND_PREFER_DIRECT:-}" ]; then
+        _p="$OUTBOUND_PREFER_DIRECT"
+      elif [ -s "$CUSTOM_FILE" ]; then
+        _p=$(awk -F= '/^outboundPreferDirect=/{print $2; exit}' "$CUSTOM_FILE" 2>/dev/null)
+      fi
+      ;;
+  esac
+  # 兼容旧版统一键
+  if [ -z "$_p" ]; then
+    if [ -n "${OUTBOUND_PREFER:-}" ]; then
+      _p="$OUTBOUND_PREFER"
+    elif [ -s "$CUSTOM_FILE" ]; then
+      _p=$(awk -F= '/^outboundPrefer=/{print $2; exit}' "$CUSTOM_FILE" 2>/dev/null)
+    fi
+  fi
+  _normalize_outbound_prefer "$_p"
+}
+
+# 策略显示名
 outbound_prefer_label() {
-  case "${1:-$(get_outbound_prefer)}" in
+  case "${1:-auto}" in
     ipv4) text 154 ;;
     ipv6) text 155 ;;
     *) text 153 ;;
   esac
 }
 
+# 根据 prefer 值得到 freedom domainStrategy（空串 = 不写 / 默认）
+# $1 prefer; $2 mode=direct|warp
+_prefer_to_domain_strategy() {
+  local _p="$1" _mode="${2:-direct}"
+  case "$_p" in
+    ipv6) printf '%s' 'UseIPv6v4' ;;
+    ipv4) printf '%s' 'UseIPv4v6' ;;
+    *)
+      if [ "$_mode" = 'warp' ]; then
+        # WARP 默认保持历史行为：解析目标用 IPv4
+        printf '%s' 'UseIPv4'
+      else
+        printf '%s' ''
+      fi
+      ;;
+  esac
+}
+
 # 根据当前 inbound.json 重写 outbound.json（独立 WARP + inboundTag 分流）
 write_outbound_json() {
-  local _jq _out4 _out6 _rules _rsv1 _rsv2 _rsv3 _ep _mtu _ka _prefer _warp_exit_tag _direct_settings
+  local _jq _out4 _out6 _rules _rsv1 _rsv2 _rsv3 _ep _mtu _ka
+  local _prefer_direct _prefer_warp _direct_settings _direct_ds _warp4_ds _warp6_ds
   _jq=$(_jq_bin) || return 1
 
   ensure_warp_credentials || true
@@ -1238,22 +1298,22 @@ write_outbound_json() {
   IFS=',' read -r _rsv1 _rsv2 _rsv3 <<< "${WARP_RESERVED}"
   _rsv1=${_rsv1:-78}; _rsv2=${_rsv2:-135}; _rsv3=${_rsv3:-76}
 
-  # 出站 IP 优先：影响 direct 的 domainStrategy 与 *-warp 入站默认 WARP 出口族
-  _prefer=$(get_outbound_prefer)
-  case "$_prefer" in
-    ipv6)
-      _direct_settings=$'            "settings": {\n                "domainStrategy": "UseIPv6v4"\n            },'
-      _warp_exit_tag="warp-IPv6"
-      ;;
-    ipv4)
-      _direct_settings=$'            "settings": {\n                "domainStrategy": "UseIPv4v6"\n            },'
-      _warp_exit_tag="warp-IPv4"
-      ;;
-    *)
-      _direct_settings=""
-      _warp_exit_tag="warp-IPv4"
-      ;;
+  # 直连 / WARP 出站 IP 优先独立控制（软优先 + 回落）
+  _prefer_direct=$(get_outbound_prefer direct)
+  _prefer_warp=$(get_outbound_prefer warp)
+  _direct_ds=$(_prefer_to_domain_strategy "$_prefer_direct" direct)
+  _warp4_ds=$(_prefer_to_domain_strategy "$_prefer_warp" warp)
+  # warp-IPv6 标签：auto 时保留 UseIPv6（OpenAI 等显式规则）；prefer 时与 warp 策略一致
+  case "$_prefer_warp" in
+    ipv6) _warp6_ds='UseIPv6v4' ;;
+    ipv4) _warp6_ds='UseIPv4v6' ;;
+    *) _warp6_ds='UseIPv6' ;;
   esac
+  if [ -n "$_direct_ds" ]; then
+    _direct_settings=$'            "settings": {\n                "domainStrategy": "'"${_direct_ds}"$'"\n            },'
+  else
+    _direct_settings=""
+  fi
 
   _out4="${CHAT_GPT_OUT_V4:-}"
   _out6="${CHAT_GPT_OUT_V6:-}"
@@ -1266,14 +1326,15 @@ write_outbound_json() {
   fi
   _out4=${_out4:-direct}
   _out6=${_out6:-direct}
-  _rules=$("$_jq" -c --arg out4 "$_out4" --arg out6 "$_out6" --arg warp "$_warp_exit_tag" '
+  # *-warp 始终走 warp-IPv4 标签（domainStrategy 由 WARP 优先策略控制）
+  _rules=$("$_jq" -c --arg out4 "$_out4" --arg out6 "$_out6" '
     [
       {type:"field", domain:["api.openai.com"], outboundTag:$out4},
       {type:"field", domain:["geosite:openai"], outboundTag:$out6}
     ]
     + [.inbounds[]
         | select((.tag | split(" ")[-1]) | endswith("-warp"))
-        | {type:"field", inboundTag:[.tag], outboundTag:$warp}]
+        | {type:"field", inboundTag:[.tag], outboundTag:"warp-IPv4"}]
     + [.inbounds[]
         | select((.tag | split(" ")[-1]) | endswith("-warp") | not)
         | {type:"field", inboundTag:[.tag], outboundTag:"direct"}]
@@ -1329,7 +1390,7 @@ ${_direct_settings}
             "protocol": "freedom",
             "tag": "warp-IPv4",
             "settings": {
-                "domainStrategy": "UseIPv4"
+                "domainStrategy": "${_warp4_ds}"
             },
             "streamSettings": {
                 "sockopt": {
@@ -1341,7 +1402,7 @@ ${_direct_settings}
             "protocol": "freedom",
             "tag": "warp-IPv6",
             "settings": {
-                "domainStrategy": "UseIPv6"
+                "domainStrategy": "${_warp6_ds}"
             },
             "streamSettings": {
                 "sockopt": {
@@ -1358,17 +1419,33 @@ ${_direct_settings}
 EOF
 }
 
-# 菜单 / argox -i：切换出站 IP 优先（写入 custom 并重写 outbound）
+# 菜单 / argox -i：直连与 WARP 出站 IP 优先可分开设置
 change_outbound_prefer() {
-  local _old _new _input _old_label _new_label _cur
+  local _old_d _old_w _new _new_d _new_w _input _target
+  local _cur_direct _cur_warp _old _new_label _scope
 
   [ ! -d "$WORK_DIR" ] && error " $(text 39) "
   [ ! -s "$WORK_DIR/inbound.json" ] && error " $(text 39) "
 
-  _old=$(get_outbound_prefer)
-  _cur=$(outbound_prefer_label "$_old")
+  _old_d=$(get_outbound_prefer direct)
+  _old_w=$(get_outbound_prefer warp)
+  _cur_direct=$(outbound_prefer_label "$_old_d")
+  _cur_warp=$(outbound_prefer_label "$_old_w")
   hint "\n $(text 152) \n"
-  hint " 1. $(text 153) "
+  hint " 1. $(text 161) "
+  hint " 2. $(text 162) "
+  hint " 3. $(text 163) "
+  reading "\n $(text 160) " _target
+
+  case "$_target" in
+    1|direct|d) _target=direct ;;
+    2|warp|w) _target=warp ;;
+    3|both|all|a) _target=both ;;
+    '') info " $(text 158) "; return 0 ;;
+    *) info " $(text 158) "; return 0 ;;
+  esac
+
+  hint "\n 1. $(text 153) "
   hint " 2. $(text 154) "
   hint " 3. $(text 155) "
   reading "\n $(text 156) " _input
@@ -1388,18 +1465,58 @@ change_outbound_prefer() {
       ;;
   esac
 
-  if [ "$_new" = "$_old" ]; then
+  _new_d="$_old_d"
+  _new_w="$_old_w"
+  case "$_target" in
+    direct) _new_d="$_new" ;;
+    warp) _new_w="$_new" ;;
+    both) _new_d="$_new"; _new_w="$_new" ;;
+  esac
+
+  if [ "$_new_d" = "$_old_d" ] && [ "$_new_w" = "$_old_w" ]; then
     info " $(text 158) "
     return 0
   fi
 
-  OUTBOUND_PREFER="$_new"
-  write_custom 'outboundPrefer' "$_new"
+  # 仅直连选 IPv6 时提示本机公网 IPv6（WARP 走隧道，不依赖 VPS 公网 v6）
+  if [ "$_new_d" = "ipv6" ] && [ "$_new_d" != "$_old_d" ]; then
+    if [ -z "${WAN6:-}" ]; then
+      if command -v ip >/dev/null 2>&1; then
+        ip -6 route show default >/dev/null 2>&1 || warning " $(text 159) "
+      else
+        warning " $(text 159) "
+      fi
+    fi
+  fi
+
+  OUTBOUND_PREFER_DIRECT="$_new_d"
+  OUTBOUND_PREFER_WARP="$_new_w"
+  # 清理旧统一键，避免覆盖新独立键
+  if [ -s "$CUSTOM_FILE" ]; then
+    sed -i '/^outboundPrefer=/d' "$CUSTOM_FILE" 2>/dev/null || true
+  fi
+  unset OUTBOUND_PREFER
+  write_custom 'outboundPreferDirect' "$_new_d"
+  write_custom 'outboundPreferWarp' "$_new_w"
   write_outbound_json || error " $(text 38) "
 
-  _old_label=$(outbound_prefer_label "$_old")
-  _new_label=$(outbound_prefer_label "$_new")
-  _old="$_old_label"
+  case "$_target" in
+    direct)
+      _scope=$(text 164)
+      _old=$(outbound_prefer_label "$_old_d")
+      _new_label=$(outbound_prefer_label "$_new_d")
+      ;;
+    warp)
+      _scope=$(text 165)
+      _old=$(outbound_prefer_label "$_old_w")
+      _new_label=$(outbound_prefer_label "$_new_w")
+      ;;
+    both)
+      _scope=$(text 166)
+      _old="$(outbound_prefer_label "$_old_d") / $(outbound_prefer_label "$_old_w")"
+      _new_label="$(outbound_prefer_label "$_new_d") / $(outbound_prefer_label "$_new_w")"
+      ;;
+  esac
   _new="$_new_label"
   info " $(text 157) "
   cmd_systemctl restart xray
@@ -3487,7 +3604,8 @@ install_argox() {
   write_custom 'publicKey' "${REALITY_PUBLIC:-__KEY_UNSET__}"
   write_custom 'cdn' "${SERVER:-__CDN_UNSET__}"
   write_custom 'cdnPort' "${SERVER_PORT:-443}"
-  write_custom 'outboundPrefer' "$(get_outbound_prefer)"
+  write_custom 'outboundPreferDirect' "$(get_outbound_prefer direct)"
+  write_custom 'outboundPreferWarp' "$(get_outbound_prefer warp)"
   [ -n "$ARGO_DOMAIN" ] && write_custom 'argoDomain' "$ARGO_DOMAIN"
   [ -s "$VARIABLE_FILE" ] && cp $VARIABLE_FILE $WORK_DIR/
 
