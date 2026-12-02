@@ -21,6 +21,8 @@
 * * *
 
 ## Update Information
+2026.12.02 v2.0.27 Protocol menu trimmed: interactive install and `argox -r` only list **VLESS + WS** and **SOCKS5 Direct**; the other protocols remain implemented but hidden (`SELECTABLE_PROTOCOLS='em'` in `argox.sh`, leave empty to restore all), and can still be requested by letter in `config.conf`
+
 2026.07.26 v2.0.20 One-click local socks probe for direct/WARP exit (menu item 10 / `argox -s`; optional right after IP preference change)
 
 2026.07.25 v2.0.19 Real IPv6/IPv4 prefer via `UseIPv6v4` / `UseIPv4v6` (Happy Eyeballs is disabled under dialerProxy and looked like IPv4-only)
@@ -129,9 +131,10 @@
 * Using CloudFlare's Argo Tunnel with TLS encrypted communication, application traffic can be securely transmitted to the Cloudflare network, improving application security and reliability. In addition, Argo Tunnel can also prevent network threats such as IP leaks and DDoS attacks;
 * Argo is an intranet tunnel, meaning Xray's inbound does not expose ports externally, increasing security, and does not require camouflage websites that waste resources. It also supports all Cloudflare ports. At the same time, the server outputs Argo Ws data streams, greatly simplifying data processing and improving response. TLS is provided by CF, avoiding multiple TLS;
 * Argo Tunnel supports both temporary tunnels and fixed domain names through Token or cloudflared Cli methods. Direct optimization + tunnel does not require domain certificates and can be converted at any time after installation;
-* **Select protocols on demand during installation**, supporting 12 protocols: VLESS + Reality Vision, Hysteria2, VLESS + Reality gRPC, VLESS + WS, VMess + WS, Trojan + WS, Shadowsocks + WS, VLESS + XHTTP, VLESS + XHTTP Direct, Trojan Direct, Shadowsocks 2022 Direct, SOCKS5 Direct; add or remove protocols at any time after installation (`argox -r`);
+* **Select protocols on demand during installation**: 12 protocols are implemented (VLESS + Reality Vision, Hysteria2, VLESS + Reality gRPC, VLESS + WS, VMess + WS, Trojan + WS, Shadowsocks + WS, VLESS + XHTTP, VLESS + XHTTP Direct, Trojan Direct, Shadowsocks 2022 Direct, SOCKS5 Direct); the interactive menu exposes only **VLESS + WS** and **SOCKS5 Direct**, with the rest hidden; add or remove protocols at any time after installation (`argox -r`);
 * Hysteria2, VLESS + XHTTP Direct, and Trojan Direct use self-signed certificates for direct connections; the self-signed certificate is regenerated automatically when the TLS domain changes;
 * Nginx serves as the unified external dispatcher for WS/XHTTP protocols; Reality, Hysteria2, Trojan Direct, Shadowsocks 2022 Direct, SOCKS5 Direct, and XHTTP Direct can use their respective direct modes — clean and simple architecture;
+* WS/XHTTP inbounds listen on `127.0.0.1` only; their local ports are auto-assigned outside the public start-port range, which is reserved for direct-connect protocols such as Reality, Hysteria2, Trojan Direct, Shadowsocks, and SOCKS5;
 * Built-in warp chained proxy to unlock chatGPT; each selected protocol generates **native-exit** and **WARP-exit** nodes (name suffix `-warp`); installs with an independent free WARP account that is persisted, so reboot usually keeps the same exit IP; try `argox -p` to change endpoint (light, random supported) or `argox -w` multi-try re-register with endpoint rotation (heavy, default 3 tries + exit-IP probe) when you need a different exit;
 * Node information output to V2rayN / Clash Meta / Shadowrocket / Throne / Sing-box (SFI, SFA, SFM), subscription automatically adapts to clients, one subscription URL for everything;
 * Ultra-fast installation, either interactive or non-interactive like docker compose. Put all parameters in a configuration file in advance, taking less than 5 seconds.

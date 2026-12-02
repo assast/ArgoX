@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # 当前脚本版本号
-VERSION='2.0.25 (2026.12.02)'
+VERSION='2.0.27 (2026.12.02)'
 
 # Github 反代加速代理
 GITHUB_PROXY=('https://hub.glowp.xyz/' 'https://proxy.vvvv.ee/')
@@ -9,6 +9,10 @@ GITHUB_PROXY=('https://hub.glowp.xyz/' 'https://proxy.vvvv.ee/')
 # 协议列表和对应的节点标签，顺序必须一一对应
 PROTOCOL_LIST=("VLESS + Reality Vision" "Hysteria2" "VLESS + Reality gRPC" "VLESS + WS" "VMess + WS" "Trojan + WS" "Shadowsocks + WS" "VLESS + XHTTP HTTP/1.1 CDN" "VLESS + XHTTP HTTP/3 Direct" "Trojan Direct" "Shadowsocks 2022 Direct" "SOCKS5 Direct")
 NODE_TAG=(     "reality-vision"         "hysteria2" "reality-grpc"         "vless-ws"   "vmess-ws"   "trojan-ws"   "ss-ws"            "xhttp-h1.1-cdn"             "xhttp-h3-direct"             "trojan-direct" "ss2022-direct"        "socks5-direct")
+
+# 交互菜单中开放的协议（字母），其余协议实现保留但不在安装/新增列表中显示
+# 留空表示全部开放；e = VLESS + WS，m = SOCKS5 Direct
+SELECTABLE_PROTOCOLS='em'
 
 # 端口范围限制
 MIN_PORT=100
@@ -26,8 +30,10 @@ CUSTOM_FILE="$WORK_DIR/custom"
 FIREWALL_STATE_DIR="${WORK_DIR}/firewall"
 SERVICE_FIREWALL_STATE_FILE="${FIREWALL_STATE_DIR}/service_ports.list"
 TLS_SERVER='addons.mozilla.org'
-START_PORT_DEFAULT='55023'  # WS/XHTTP 内部端口起始值，各协议在此基础上顺数
+START_PORT_DEFAULT='55023'  # 直连协议对外端口起始值
 NGINX_PORT_DEFAULT='8001'   # Nginx 默认端口，可交互修改
+# WS/XHTTP-CDN 只监听 127.0.0.1，由 Nginx 反代，不占用对外起始端口段
+INTERNAL_PORT_BASE_DEFAULT='20000'
 CDN_DOMAIN=("skk.moe" "ip.sb" "time.is" "cfip.xxxxxxxx.tk" "bestcf.top" "cdn.2020111.xyz" "xn--b6gac.eu.org" "cf.090227.xyz")
 SUBSCRIBE_TEMPLATE="https://raw.githubusercontent.com/fscarmen/client_template/main"
 DEFAULT_XRAY_VERSION='26.2.6'
@@ -78,8 +84,8 @@ mkdir -p "$TEMP_DIR"
 
 E[0]="Language:\n 1. English (default) \n 2. 简体中文"
 C[0]="${E[0]}"
-E[1]="v2.0.25: Added SOCKS5 Direct - public port with username/password auth, native and WARP exits"
-C[1]="v2.0.25: 新增 SOCKS5 Direct——公网端口 + 账号密码认证，原生与 WARP 双出口"
+E[1]="v2.0.27: Protocol menu trimmed to VLESS + WS and SOCKS5 Direct; other protocols stay implemented but hidden (SELECTABLE_PROTOCOLS)"
+C[1]="v2.0.27: 协议菜单精简为只剩 VLESS + WS 与 SOCKS5 Direct，其余协议保留实现但隐藏（SELECTABLE_PROTOCOLS 可调整）"
 E[2]="Project to create Argo tunnels and Xray specifically for VPS, detailed:[https://github.com/fscarmen/argox]\n Features:\n\t • Allows the creation of Argo tunnels via Token, Json and ad hoc methods. User can easily obtain the json at https://fscarmen.cloudflare.now.cc .\n\t • Extremely fast installation method, saving users time.\n\t • Support system: Ubuntu, Debian, CentOS, Alpine and Arch Linux 3.\n\t • Support architecture: AMD,ARM and s390x\n"
 C[2]="本项目专为 VPS 添加 Argo 隧道及 Xray,详细说明: [https://github.com/fscarmen/argox]\n 脚本特点:\n\t • 允许通过 Token, Json 及 临时方式来创建 Argo 隧道,用户通过以下网站轻松获取 json: https://fscarmen.cloudflare.now.cc\n\t • 极速安装方式,大大节省用户时间\n\t • 智能判断操作系统: Ubuntu 、Debian 、CentOS 、Alpine 和 Arch Linux,请务必选择 LTS 系统\n\t • 支持硬件结构类型: AMD 和 ARM\n"
 E[3]="Input errors up to 5 times.The script is aborted."
@@ -188,8 +194,8 @@ E[54]="Warp / warp-go was detected to be running. Please enter the correct serve
 C[54]="检测到 warp / warp-go 正在运行，请输入确认的服务器 IP:"
 E[55]="The script runs today: \${TODAY}. Total: \${TOTAL}"
 C[55]="脚本当天运行次数: \${TODAY}，累计运行次数: \${TOTAL}"
-E[56]="\${TOTAL_STEPS:+(\${STEP_NUM}/\${TOTAL_STEPS}) }Please enter the starting port for all protocols. Must be \${MIN_PORT}-\${MAX_PORT}, need \${NUM} consecutive free ports (Default: \${START_PORT_DEFAULT}):"
-C[56]="\${TOTAL_STEPS:+(\${STEP_NUM}/\${TOTAL_STEPS}) }请输入所有协议的起始端口，必须是 \${MIN_PORT}-\${MAX_PORT}，需要 \${NUM} 个连续空闲端口(默认为 \${START_PORT_DEFAULT}):"
+E[56]="\${TOTAL_STEPS:+(\${STEP_NUM}/\${TOTAL_STEPS}) }Please enter the starting port for direct-connect protocols. Must be \${MIN_PORT}-\${MAX_PORT}, need \${NUM} consecutive free ports (WS/XHTTP local ports are auto-assigned; Default: \${START_PORT_DEFAULT}):"
+C[56]="\${TOTAL_STEPS:+(\${STEP_NUM}/\${TOTAL_STEPS}) }请输入直连协议的起始端口，必须是 \${MIN_PORT}-\${MAX_PORT}，需要 \${NUM} 个连续空闲端口（WS/XHTTP 本地端口自动分配，默认为 \${START_PORT_DEFAULT}):"
 E[57]="Install sba scripts (argo + sing-box) [https://github.com/fscarmen/sba]"
 C[57]="安装 sba 脚本 (argo + sing-box) [https://github.com/fscarmen/sba]"
 E[58]="No server ip, script exits. Feedback:[https://github.com/fscarmen/sing-box/issues]"
@@ -250,8 +256,8 @@ E[85]="API does not have enough permissions. Please check at https://dash.cloudf
 C[85]="API 没有足够权限，请在 https://dash.cloudflare.com/profile/api-tokens 检查 Token 权限配置\n\n [*] Token: 访问 https://dash.cloudflare.com/ ，Zero Trust > 网络 > 连接器 > 创建隧道 > 选择 Cloudflared\n\n [*] Json: 用户通过以下网站轻松获取: https://fscarmen.cloudflare.now.cc\n\n [*] Cloudflare API: 访问 https://dash.cloudflare.com/profile/api-tokens > 创建令牌 > 创建自定义令牌 > 添加以下权限:\n - 帐户 > Cloudflare One连接器: Cloudflared > 编辑\n - 区域 > DNS > 编辑\n\n - 帐户资源: 包括 > 所需账户\n - 区域资源: 包括 > 特定区域 > 所需域名"
 E[86]="Please enter [Token, Json, API] value:"
 C[86]="请输入 [Token, Json, API] 的值:"
-E[87]="(\${STEP_NUM}/\${TOTAL_STEPS:-?}) Select protocols to install (e.g. bdf). a = all, empty = e VLESS + WS (default):"
-C[87]="(\${STEP_NUM}/\${TOTAL_STEPS:-?}) 选择要安装的协议（如 bdf），a = 全部，回车默认 e (VLESS + WS):"
+E[87]="(\${STEP_NUM}/\${TOTAL_STEPS:-?}) Select protocols to install (e.g. \${SELECTABLE_PROTOCOLS:-bdf}). a = all, empty = e VLESS + WS (default):"
+C[87]="(\${STEP_NUM}/\${TOTAL_STEPS:-?}) 选择要安装的协议（如 \${SELECTABLE_PROTOCOLS:-bdf}），a = 全部，回车默认 e (VLESS + WS):"
 E[88]="Installed protocols."
 C[88]="已安装的协议"
 E[89]="Please select protocols to remove (multiple allowed, Enter to skip):"
@@ -466,6 +472,12 @@ E[193]="Watchdog interval unchanged."
 C[193]="服务守护检查间隔未变更。"
 E[194]="Cancelled."
 C[194]="已取消。"
+E[195]="Failed to allocate local ports for WS/XHTTP protocols. Please free some ports and retry."
+C[195]="为 WS/XHTTP 协议分配本地端口失败，请释放部分端口后重试"
+E[196]="WS/XHTTP protocols only listen on 127.0.0.1 and are proxied by Nginx; their local ports are auto-assigned and do not consume the direct-connect port range."
+C[196]="WS/XHTTP 协议仅监听 127.0.0.1，由 Nginx 反代，本地端口自动分配，不占用直连端口段"
+E[197]="No direct-connect ports to expose (only WS/XHTTP local ports), nothing to change."
+C[197]="当前没有需要对外暴露的直连端口（仅 WS/XHTTP 本地端口），无需修改"
 
 # 自定义字体彩色，read 函数
 warning() { echo -e "\033[31m\033[01m$*\033[0m"; }         # 红色
@@ -498,6 +510,39 @@ asc() {
   else
     [[ "$1" =~ ^[0-9]+$ ]] && printf "\\$(printf '%03o' "$1")"
   fi
+}
+
+# 判断协议字母是否对外开放选择
+is_protocol_selectable() {
+  [ -z "$SELECTABLE_PROTOCOLS" ] && return 0
+  [[ "$SELECTABLE_PROTOCOLS" == *"$1"* ]]
+}
+
+# 输出所有开放选择的协议字母（按协议顺序，空格分隔）
+selectable_protocol_letters() {
+  local _i _letter _out=''
+  for _i in "${!PROTOCOL_LIST[@]}"; do
+    _letter=$(asc $((98 + _i)))
+    is_protocol_selectable "$_letter" && _out+="$_letter "
+  done
+  # 配置异常导致没有可选协议时退回全部，避免菜单为空
+  [ -z "$_out" ] && for _i in "${!PROTOCOL_LIST[@]}"; do _out+="$(asc $((98 + _i))) "; done
+  printf '%s' "${_out% }"
+}
+
+# 过滤用户输入的协议字母：去除重复与无效字符，仅保留开放选择的协议
+filter_protocol_letters() {
+  local _in="$1" _out='' _ch _idx
+  while IFS= read -r -n1 _ch; do
+    [ -z "$_ch" ] && continue
+    [[ "$_ch" =~ ^[a-z]$ ]] || continue
+    _idx=$(( $(asc "$_ch") - 98 ))
+    [ "$_idx" -ge 0 ] && [ "$_idx" -lt "${#PROTOCOL_LIST[@]}" ] || continue
+    is_protocol_selectable "$_ch" || continue
+    [[ "$_out" == *"$_ch"* ]] && continue
+    _out+="$_ch"
+  done <<< "$_in"
+  printf '%s' "$_out"
 }
 
 # 检查端口占用，ss 命令输出格式较复杂且不稳定，使用全局变量 PORT_SNAPSHOT 来存储快照，避免多次调用 ss 导致性能问题
@@ -2331,14 +2376,16 @@ argo_variable() {
 # 定义 Xray 变量（含协议选择交互）
 # 根据 INSTALL_PROTOCOLS 计算安装流程总步骤数
 calc_install_steps() {
-  local _total=7  # 固定步骤：协议选择、起始端口、Nginx端口、VPS IP、Argo域名、UUID、节点名
-  local _has_reality=false _has_ws_xhttp=false _has_hy2=false
+  local _total=6  # 固定步骤：协议选择、Nginx端口、VPS IP、Argo域名、UUID、节点名
+  local _has_reality=false _has_ws_xhttp=false _has_hy2=false _has_public=false
   for _p in "${INSTALL_PROTOCOLS[@]}"; do
     [[ "$_p" =~ ^[bd]$ ]] && _has_reality=true
     [[ "$_p" =~ ^[efghi]$ ]] && _has_ws_xhttp=true
     [[ "$_p" == 'c' ]] && _has_hy2=true
+    is_public_protocol "$_p" && _has_public=true
   done
   grep -q 'noninteractive_install' <<< "$NONINTERACTIVE_INSTALL" && (( _total-- ))  # 非交互安装时不单独询问 VPS IP
+  $_has_public && (( _total++ ))       # 直连协议起始端口
   $_has_reality && (( _total++ ))      # Reality 密钥
   $_has_ws_xhttp && (( _total += 2 ))  # CDN 域名 + WS 路径
   $_has_hy2 && (( _total++ ))          # 端口跳跃
@@ -2368,21 +2415,18 @@ generate_reality_keypair() {
 xray_variable() {
   local STEP_NUM=0
   local TOTAL_STEPS=''
-  # Pre-calculate the maximum step count with all protocols selected for prompt display.
+  # Pre-calculate the maximum step count with all selectable protocols for prompt display.
   local _saved_protocols=("${INSTALL_PROTOCOLS[@]}")
-  local _all_protocol_letters=''
-  local _idx
-  for _idx in "${!PROTOCOL_LIST[@]}"; do
-    _all_protocol_letters+="$(asc $((98 + _idx))) "
-  done
-  read -r -a INSTALL_PROTOCOLS <<< "${_all_protocol_letters% }"
+  local _all_protocol_letters
+  _all_protocol_letters=$(selectable_protocol_letters)
+  read -r -a INSTALL_PROTOCOLS <<< "$_all_protocol_letters"
   calc_install_steps
   INSTALL_PROTOCOLS=("${_saved_protocols[@]}")
   # 兼容 config.conf 字符串写法：INSTALL_PROTOCOLS='bcef' → 拆成 (b c e f)
   if [[ "${#INSTALL_PROTOCOLS[@]}" -eq 1 && ! "${INSTALL_PROTOCOLS[0]}" =~ ^[[:space:]]*$ ]]; then
     local _proto_str="${INSTALL_PROTOCOLS[0]}"
     if [[ "$_proto_str" =~ ^[aA]$ ]]; then
-      read -r -a INSTALL_PROTOCOLS <<< "${_all_protocol_letters% }"
+      read -r -a INSTALL_PROTOCOLS <<< "$_all_protocol_letters"
     elif [[ "${#_proto_str}" -gt 1 ]]; then
       INSTALL_PROTOCOLS=()
       while IFS= read -r -n1 _ch; do
@@ -2396,6 +2440,7 @@ xray_variable() {
     hint "$(text 100)"
     for p in "${!PROTOCOL_LIST[@]}"; do
       local letter=$(asc $((p + 98)))
+      is_protocol_selectable "$letter" || continue
       local p_name="${PROTOCOL_LIST[p]}"
       [ "$letter" = "i" ] && p_name=$(text 101)
       hint " ${letter}. ${p_name}"
@@ -2404,14 +2449,13 @@ xray_variable() {
   fi
 
   if [ -z "${INSTALL_PROTOCOLS[*]}" ]; then
-    local MAX_LETTER=$(asc $((97 + ${#PROTOCOL_LIST[@]})))
     if [[ -z "$CHOOSE_PROTOCOLS" ]]; then
       INSTALL_PROTOCOLS=(e)
     elif [[ "${CHOOSE_PROTOCOLS,,}" =~ ^a$ ]]; then
-      read -r -a INSTALL_PROTOCOLS <<< "${_all_protocol_letters% }"
+      read -r -a INSTALL_PROTOCOLS <<< "$_all_protocol_letters"
     else
       local filtered
-      filtered=$(grep -o . <<< "${CHOOSE_PROTOCOLS,,}" | grep -E "^[b-${MAX_LETTER}]$" | awk '!seen[$0]++' | tr -d '\n')
+      filtered=$(filter_protocol_letters "${CHOOSE_PROTOCOLS,,}")
       [ -z "$filtered" ] && INSTALL_PROTOCOLS=(e) || {
         INSTALL_PROTOCOLS=()
         while IFS= read -r -n1 ch; do
@@ -2435,40 +2479,35 @@ xray_variable() {
   fi
 
   local NUM=${#INSTALL_PROTOCOLS[@]}
-  # 每个协议生成普通 + WARP 两个入站，需要 2*NUM 个连续端口
-  local PORT_NEED=$(( NUM * 2 ))
-  if ! grep -q 'noninteractive_install' <<< "$NONINTERACTIVE_INSTALL" && [ -z "$START_PORT" ]; then
-    (( STEP_NUM++ )) || true
-    input_start_port "$PORT_NEED"
-  fi
-  START_PORT=${START_PORT:-"$START_PORT_DEFAULT"}
-  grep -q 'noninteractive_install' <<< "$NONINTERACTIVE_INSTALL" && SERVER_IP=${SERVER_IP:-"$SERVER_IP_DEFAULT"}
-  TLS_SERVER=${TLS_SERVER:-"addons.mozilla.org"}
-
-  for i in "${!INSTALL_PROTOCOLS[@]}"; do
-    local p="${INSTALL_PROTOCOLS[$i]}"
-    case "$p" in
-      b) REALITY_PORT=$(( START_PORT + i )); REALITY_WARP_PORT=$(( START_PORT + NUM + i )) ;;
-      c) HY2_PORT=$(( START_PORT + i )); HY2_WARP_PORT=$(( START_PORT + NUM + i )) ;;
-      d) GRPC_PORT=$(( START_PORT + i )); GRPC_WARP_PORT=$(( START_PORT + NUM + i )) ;;
-      e) VLESS_WS_PORT=$(( START_PORT + i )); VLESS_WS_WARP_PORT=$(( START_PORT + NUM + i )) ;;
-      f) VMESS_WS_PORT=$(( START_PORT + i )); VMESS_WS_WARP_PORT=$(( START_PORT + NUM + i )) ;;
-      g) TROJAN_WS_PORT=$(( START_PORT + i )); TROJAN_WS_WARP_PORT=$(( START_PORT + NUM + i )) ;;
-      h) SS_WS_PORT=$(( START_PORT + i )); SS_WS_WARP_PORT=$(( START_PORT + NUM + i )) ;;
-      i) VLESS_XHTTP_PORT=$(( START_PORT + i )); VLESS_XHTTP_WARP_PORT=$(( START_PORT + NUM + i )) ;;
-      j) XHTTP_PORT=$(( START_PORT + i )); XHTTP_WARP_PORT=$(( START_PORT + NUM + i )) ;;
-      k) TROJAN_PORT=$(( START_PORT + i )); TROJAN_WARP_PORT=$(( START_PORT + NUM + i )) ;;
-      l) SS2022_PORT=$(( START_PORT + i )); SS2022_WARP_PORT=$(( START_PORT + NUM + i )) ;;
-      m) SOCKS5_PORT=$(( START_PORT + i )); SOCKS5_WARP_PORT=$(( START_PORT + NUM + i )) ;;
-    esac
+  local PUBLIC_NUM=0 _proto
+  for _proto in "${INSTALL_PROTOCOLS[@]}"; do
+    is_public_protocol "$_proto" && (( PUBLIC_NUM++ )) || true
   done
+  # 只有直连协议需要对外端口；每个直连协议仍生成普通 + WARP 两个入站
+  local PORT_NEED=$(( PUBLIC_NUM * 2 ))
 
+  # Nginx 端口需要先确定，内部协议分配本地端口时要避开它
   INSTALL_NGINX="y"
   if ! grep -q 'noninteractive_install' <<< "$NONINTERACTIVE_INSTALL" && [ -z "$NGINX_PORT" ]; then
     (( STEP_NUM++ )) || true
     input_nginx_port
   fi
   NGINX_PORT=${NGINX_PORT:-"$NGINX_PORT_DEFAULT"}
+
+  if [ "$PUBLIC_NUM" -lt "$NUM" ] && ! grep -q 'noninteractive_install' <<< "$NONINTERACTIVE_INSTALL"; then
+    hint "\n $(text 196) "
+  fi
+
+  if [ "$PORT_NEED" -gt 0 ] && ! grep -q 'noninteractive_install' <<< "$NONINTERACTIVE_INSTALL" && [ -z "$START_PORT" ]; then
+    (( STEP_NUM++ )) || true
+    input_start_port "$PORT_NEED"
+  fi
+  START_PORT=${START_PORT:-"$START_PORT_DEFAULT"}
+
+  assign_protocol_ports "${INSTALL_PROTOCOLS[@]}" || error " $(text 195) "
+
+  grep -q 'noninteractive_install' <<< "$NONINTERACTIVE_INSTALL" && SERVER_IP=${SERVER_IP:-"$SERVER_IP_DEFAULT"}
+  TLS_SERVER=${TLS_SERVER:-"addons.mozilla.org"}
 
   if ! grep -q 'noninteractive_install' <<< "$NONINTERACTIVE_INSTALL"; then
     (( STEP_NUM++ )) || true
@@ -2654,12 +2693,7 @@ fast_install_variables() {
   if [ -z "${INSTALL_PROTOCOLS[*]}" ]; then
     INSTALL_PROTOCOLS=(e)
   elif [[ "${#INSTALL_PROTOCOLS[@]}" -eq 1 && "${INSTALL_PROTOCOLS[0],,}" =~ ^a$ ]]; then
-    local _all_protocol_letters=''
-    local _idx
-    for _idx in "${!PROTOCOL_LIST[@]}"; do
-      _all_protocol_letters+="$(asc $((98 + _idx))) "
-    done
-    read -r -a INSTALL_PROTOCOLS <<< "${_all_protocol_letters% }"
+    read -r -a INSTALL_PROTOCOLS <<< "$(selectable_protocol_letters)"
   elif [[ "${#INSTALL_PROTOCOLS[@]}" -eq 1 && "${#INSTALL_PROTOCOLS[0]}" -gt 1 ]]; then
     local _proto_str="${INSTALL_PROTOCOLS[0]}"
     INSTALL_PROTOCOLS=()
@@ -2669,24 +2703,8 @@ fast_install_variables() {
   fi
 
   START_PORT=${START_PORT:-"$START_PORT_DEFAULT"}
-  local _FAST_NUM=${#INSTALL_PROTOCOLS[@]}
-  for i in "${!INSTALL_PROTOCOLS[@]}"; do
-    local p="${INSTALL_PROTOCOLS[$i]}"
-    case "$p" in
-      b) REALITY_PORT=$(( START_PORT + i )); REALITY_WARP_PORT=$(( START_PORT + _FAST_NUM + i )) ;;
-      c) HY2_PORT=$(( START_PORT + i )); HY2_WARP_PORT=$(( START_PORT + _FAST_NUM + i )) ;;
-      d) GRPC_PORT=$(( START_PORT + i )); GRPC_WARP_PORT=$(( START_PORT + _FAST_NUM + i )) ;;
-      e) VLESS_WS_PORT=$(( START_PORT + i )); VLESS_WS_WARP_PORT=$(( START_PORT + _FAST_NUM + i )) ;;
-      f) VMESS_WS_PORT=$(( START_PORT + i )); VMESS_WS_WARP_PORT=$(( START_PORT + _FAST_NUM + i )) ;;
-      g) TROJAN_WS_PORT=$(( START_PORT + i )); TROJAN_WS_WARP_PORT=$(( START_PORT + _FAST_NUM + i )) ;;
-      h) SS_WS_PORT=$(( START_PORT + i )); SS_WS_WARP_PORT=$(( START_PORT + _FAST_NUM + i )) ;;
-      i) VLESS_XHTTP_PORT=$(( START_PORT + i )); VLESS_XHTTP_WARP_PORT=$(( START_PORT + _FAST_NUM + i )) ;;
-      j) XHTTP_PORT=$(( START_PORT + i )); XHTTP_WARP_PORT=$(( START_PORT + _FAST_NUM + i )) ;;
-      k) TROJAN_PORT=$(( START_PORT + i )); TROJAN_WARP_PORT=$(( START_PORT + _FAST_NUM + i )) ;;
-      l) SS2022_PORT=$(( START_PORT + i )); SS2022_WARP_PORT=$(( START_PORT + _FAST_NUM + i )) ;;
-      m) SOCKS5_PORT=$(( START_PORT + i )); SOCKS5_WARP_PORT=$(( START_PORT + _FAST_NUM + i )) ;;
-    esac
-  done
+  NGINX_PORT=${NGINX_PORT:-"$NGINX_PORT_DEFAULT"}
+  assign_protocol_ports "${INSTALL_PROTOCOLS[@]}" || error " $(text 195) "
 
   # 极速安装模式：如果填了 PORT_HOPPING_RANGE，自动解析并启用端口跳跃
   if [ -z "$IS_HOPPING" ] && [ -n "$PORT_HOPPING_RANGE" ]; then
@@ -2708,7 +2726,6 @@ fast_install_variables() {
   fi
   UUID=${UUID:-$(cat /proc/sys/kernel/random/uuid)}
   WS_PATH=${WS_PATH:-"$WS_PATH_DEFAULT"}
-  NGINX_PORT=${NGINX_PORT:-"$NGINX_PORT_DEFAULT"}
 
   check_system_ip
   SERVER_IP=${SERVER_IP:-$SERVER_IP_DEFAULT}
@@ -2790,7 +2807,9 @@ input_uuid() {
   done
 }
 
-# 输入 WS/XHTTP 内部起始端口，连续 NUM 个端口逐一检测是否被占用
+# 输入直连协议起始端口，连续 NUM 个端口逐一检测是否被占用
+# PORT_CHECK_IGNORE 中的端口不参与占用检测（改端口时忽略当前服务自身占用的端口）
+PORT_CHECK_IGNORE=()
 input_start_port() {
   local NUM=$1
   local PORT_ERROR_TIME=6
@@ -2803,15 +2822,112 @@ input_start_port() {
       [ -z "$START_PORT" ] && reading "\n $(text 56) " START_PORT
     fi
     START_PORT=${START_PORT:-"$START_PORT_DEFAULT"}
-    if [[ "$START_PORT" =~ ^[1-9][0-9]{2,4}$ && "$START_PORT" -ge "$MIN_PORT" && "$START_PORT" -le "$MAX_PORT" ]]; then
+    if [[ "$START_PORT" =~ ^[1-9][0-9]{2,4}$ && "$START_PORT" -ge "$MIN_PORT" && "$START_PORT" -le $(( MAX_PORT - NUM + 1 )) ]]; then
       local IN_USED=()
       local port
       refresh_port_snapshot
       for ((port=START_PORT; port<START_PORT+NUM; port++)); do
-        is_port_in_use "$port" && IN_USED+=("$port")
+        if [ "$port" = "$NGINX_PORT" ]; then
+          IN_USED+=("$port")
+        elif is_port_in_use "$port" && ! _in_list "$port" "${PORT_CHECK_IGNORE[@]}"; then
+          IN_USED+=("$port")
+        fi
       done
       [ "${#IN_USED[@]}" -eq 0 ] && break || warning "\n $(text 61) ${IN_USED[*]} \n"
     fi
+  done
+}
+
+# 判断协议是否直连（端口需要对外暴露）
+is_public_protocol() {
+  [[ "$1" =~ ^[bcdjklm]$ ]]
+}
+
+# 判断 inbound tag 是否属于 Argo/Nginx 内部协议（只监听 127.0.0.1）
+# 支持传入完整 tag（"节点名 vless-ws"）或协议 tag（"vless-ws"）
+is_internal_tag() {
+  local _t="${1##* }"
+  case "${_t%-warp}" in
+    vless-ws|vmess-ws|trojan-ws|ss-ws|xhttp-h1.1-cdn) return 0 ;;
+  esac
+  return 1
+}
+
+# 判断值是否在参数列表中
+_in_list() {
+  local _needle="$1"; shift
+  local _item
+  for _item in "$@"; do
+    [ "$_item" = "$_needle" ] && return 0
+  done
+  return 1
+}
+
+# 为内部协议寻找一段连续空闲的本地端口
+# 用法: alloc_internal_port_base <需要数量> [公网起始] [公网数量] [需排除的端口...]
+alloc_internal_port_base() {
+  local _need=$1 _pub_start=${2:-} _pub_count=${3:-0}
+  if [ "$#" -ge 3 ]; then shift 3; else shift "$#"; fi
+  local _excludes=("$@")
+  local _base=$INTERNAL_PORT_BASE_DEFAULT _p _ok
+  [[ "$_need" =~ ^[0-9]+$ ]] && [ "$_need" -gt 0 ] || return 1
+  refresh_port_snapshot
+  while [ "$_base" -le $(( MAX_PORT - _need + 1 )) ]; do
+    _ok=true
+    for (( _p = _base; _p < _base + _need; _p++ )); do
+      # 避开直连端口段、Nginx 端口、已占用端口
+      if [ -n "$_pub_start" ] && [ "$_pub_count" -gt 0 ] \
+         && [ "$_p" -ge "$_pub_start" ] && [ "$_p" -lt $(( _pub_start + _pub_count )) ]; then
+        _ok=false; break
+      fi
+      [ "$_p" = "$NGINX_PORT" ] && { _ok=false; break; }
+      _in_list "$_p" "${_excludes[@]}" && { _ok=false; break; }
+      is_port_in_use "$_p" && { _ok=false; break; }
+    done
+    if $_ok; then
+      printf '%s' "$_base"
+      return 0
+    fi
+    (( _base++ )) || true
+  done
+  return 1
+}
+
+# 按协议列表分配端口：直连协议占用 START_PORT 起的连续段，内部协议自动分配本地端口
+assign_protocol_ports() {
+  local _list=("$@")
+  local _num=${#_list[@]} _pub_num=0 _int_num=0 _pub_i=0 _int_i=0
+  local _p _base='' _port _warp
+  for _p in "${_list[@]}"; do
+    if is_public_protocol "$_p"; then (( _pub_num++ )) || true; else (( _int_num++ )) || true; fi
+  done
+  if [ "$_int_num" -gt 0 ]; then
+    _base=$(alloc_internal_port_base $(( _int_num * 2 )) "${START_PORT:-$START_PORT_DEFAULT}" $(( _pub_num * 2 ))) || return 1
+  fi
+  for _p in "${_list[@]}"; do
+    if is_public_protocol "$_p"; then
+      _port=$(( START_PORT + _pub_i ))
+      _warp=$(( START_PORT + _pub_num + _pub_i ))
+      (( _pub_i++ )) || true
+    else
+      _port=$(( _base + _int_i ))
+      _warp=$(( _base + _int_num + _int_i ))
+      (( _int_i++ )) || true
+    fi
+    case "$_p" in
+      b) REALITY_PORT=$_port; REALITY_WARP_PORT=$_warp ;;
+      c) HY2_PORT=$_port; HY2_WARP_PORT=$_warp ;;
+      d) GRPC_PORT=$_port; GRPC_WARP_PORT=$_warp ;;
+      e) VLESS_WS_PORT=$_port; VLESS_WS_WARP_PORT=$_warp ;;
+      f) VMESS_WS_PORT=$_port; VMESS_WS_WARP_PORT=$_warp ;;
+      g) TROJAN_WS_PORT=$_port; TROJAN_WS_WARP_PORT=$_warp ;;
+      h) SS_WS_PORT=$_port; SS_WS_WARP_PORT=$_warp ;;
+      i) VLESS_XHTTP_PORT=$_port; VLESS_XHTTP_WARP_PORT=$_warp ;;
+      j) XHTTP_PORT=$_port; XHTTP_WARP_PORT=$_warp ;;
+      k) TROJAN_PORT=$_port; TROJAN_WARP_PORT=$_warp ;;
+      l) SS2022_PORT=$_port; SS2022_WARP_PORT=$_warp ;;
+      m) SOCKS5_PORT=$_port; SOCKS5_WARP_PORT=$_warp ;;
+    esac
   done
 }
 
@@ -3369,7 +3485,7 @@ sync_service_firewall_rules() {
       TAG=${TAG%-warp}
       case "$TAG" in
         hysteria2) append_unique_port EXPOSED_UDP_PORTS "$PORT" ;;
-        vless-ws|vmess-ws|trojan-ws|ss-ws|xhttp-h1.1-cdn) [ "$HAS_NGINX" = false ] && append_unique_port EXPOSED_TCP_PORTS "$PORT" ;;
+        vless-ws|vmess-ws|trojan-ws|ss-ws|xhttp-h1.1-cdn) ;;  # 仅监听 127.0.0.1，由 Nginx 反代，不对外放行
         xhttp-h3-direct) append_unique_port EXPOSED_UDP_PORTS "$PORT" ;;
         ss2022-direct) append_unique_port EXPOSED_TCP_PORTS "$PORT"; append_unique_port EXPOSED_UDP_PORTS "$PORT" ;;
         socks5-direct) append_unique_port EXPOSED_TCP_PORTS "$PORT"; append_unique_port EXPOSED_UDP_PORTS "$PORT" ;;
@@ -5240,6 +5356,7 @@ change_protocols() {
       [ "${NODE_TAG[$idx]}" = "$tag" ] && found=true && break
     done
     if ! $found; then
+      is_protocol_selectable "$(asc $((idx + 98)))" || continue
       local p_name="${PROTOCOL_LIST[$idx]}"
       [ "$idx" = '7' ] && p_name=$(text 101)
       NOT_EXISTED_PROTOCOLS+=("${p_name}")
@@ -5418,27 +5535,42 @@ change_protocols() {
     fi
   done
 
-  local _SCAN_PORT
-  _SCAN_PORT=$(echo "$_JSON_CLEAN" | $WORK_DIR/jq -r '[.inbounds[].port] | max // empty' 2>/dev/null)
-  if [ -n "$_SCAN_PORT" ]; then
-    (( _SCAN_PORT++ ))
+  [ -z "$NGINX_PORT" ] && [ -s "$WORK_DIR/nginx.conf" ] && NGINX_PORT=$(awk '/listen[[:space:]]+[0-9]+[[:space:]]*;/{gsub(/;/, "", $2); print $2; exit}' "$WORK_DIR/nginx.conf")
+  NGINX_PORT=${NGINX_PORT:-"$NGINX_PORT_DEFAULT"}
+
+  # 直连协议与内部协议各用一套端口池，避免新增协议落进对方的段
+  local _PUB_SCAN_PORT _INT_SCAN_PORT
+  _PUB_SCAN_PORT=$(echo "$_JSON_CLEAN" | $WORK_DIR/jq -r '[.inbounds[] | select((.tag | split(" ")[-1] | sub("-warp$"; "")) as $t | (["vless-ws", "vmess-ws", "trojan-ws", "ss-ws", "xhttp-h1.1-cdn"] | index($t)) == null) | .port] | max // empty' 2>/dev/null)
+  _INT_SCAN_PORT=$(echo "$_JSON_CLEAN" | $WORK_DIR/jq -r '[.inbounds[] | select((.tag | split(" ")[-1] | sub("-warp$"; "")) as $t | (["vless-ws", "vmess-ws", "trojan-ws", "ss-ws", "xhttp-h1.1-cdn"] | index($t)) != null) | .port] | max // empty' 2>/dev/null)
+  if [ -n "$_PUB_SCAN_PORT" ]; then
+    (( _PUB_SCAN_PORT++ ))
   else
-    _SCAN_PORT=$START_PORT_DEFAULT
+    _PUB_SCAN_PORT=${START_PORT:-$START_PORT_DEFAULT}
+  fi
+  if [ -n "$_INT_SCAN_PORT" ]; then
+    (( _INT_SCAN_PORT++ ))
+  else
+    _INT_SCAN_PORT=$INTERNAL_PORT_BASE_DEFAULT
   fi
 
   # 为每个协议分配普通端口 + WARP 端口（缺失则补齐）
   for tag in "${REINSTALL_TAGS[@]}"; do
-    local _EXIST_PORT _EXIST_WARP_PORT _NEW_PORT _NEW_WARP_PORT
+    local _EXIST_PORT _EXIST_WARP_PORT _NEW_PORT _NEW_WARP_PORT _SCAN_PORT
+    if is_internal_tag "$tag"; then
+      _SCAN_PORT=$_INT_SCAN_PORT
+    else
+      _SCAN_PORT=$_PUB_SCAN_PORT
+    fi
     _EXIST_PORT=$(echo "$_JSON_CLEAN" | $WORK_DIR/jq -r "[.inbounds[] | select(.tag | split(\" \")[-1] == \"$tag\") | .port] | .[0] // empty" 2>/dev/null)
     _EXIST_WARP_PORT=$(echo "$_JSON_CLEAN" | $WORK_DIR/jq -r "[.inbounds[] | select(.tag | split(\" \")[-1] == \"${tag}-warp\") | .port] | .[0] // empty" 2>/dev/null)
     if [ -z "$_EXIST_PORT" ]; then
-      while printf '%s\n' "${_USED_PORTS[@]}" | grep -qx "$_SCAN_PORT"; do
+      while printf '%s\n' "${_USED_PORTS[@]}" | grep -qx "$_SCAN_PORT" || [ "$_SCAN_PORT" = "$NGINX_PORT" ]; do
         (( _SCAN_PORT++ ))
       done
       _NEW_PORT=$_SCAN_PORT
       _USED_PORTS+=("$_SCAN_PORT")
       (( _SCAN_PORT++ ))
-      while printf '%s\n' "${_USED_PORTS[@]}" | grep -qx "$_SCAN_PORT"; do
+      while printf '%s\n' "${_USED_PORTS[@]}" | grep -qx "$_SCAN_PORT" || [ "$_SCAN_PORT" = "$NGINX_PORT" ]; do
         (( _SCAN_PORT++ ))
       done
       _NEW_WARP_PORT=$_SCAN_PORT
@@ -5458,9 +5590,10 @@ change_protocols() {
         ss2022-direct) SS2022_PORT=$_NEW_PORT; SS2022_WARP_PORT=$_NEW_WARP_PORT ;;
         socks5-direct) SOCKS5_PORT=$_NEW_PORT; SOCKS5_WARP_PORT=$_NEW_WARP_PORT ;;
       esac
+      if is_internal_tag "$tag"; then _INT_SCAN_PORT=$_SCAN_PORT; else _PUB_SCAN_PORT=$_SCAN_PORT; fi
     elif [ -z "$_EXIST_WARP_PORT" ]; then
       # 旧版只有普通 inbound：补齐 WARP 端口
-      while printf '%s\n' "${_USED_PORTS[@]}" | grep -qx "$_SCAN_PORT"; do
+      while printf '%s\n' "${_USED_PORTS[@]}" | grep -qx "$_SCAN_PORT" || [ "$_SCAN_PORT" = "$NGINX_PORT" ]; do
         (( _SCAN_PORT++ ))
       done
       _NEW_WARP_PORT=$_SCAN_PORT
@@ -5480,6 +5613,7 @@ change_protocols() {
         ss2022-direct) SS2022_WARP_PORT=$_NEW_WARP_PORT ;;
         socks5-direct) SOCKS5_WARP_PORT=$_NEW_WARP_PORT ;;
       esac
+      if is_internal_tag "$tag"; then _INT_SCAN_PORT=$_SCAN_PORT; else _PUB_SCAN_PORT=$_SCAN_PORT; fi
     fi
   done
 
@@ -5711,22 +5845,79 @@ change_argo() {
 
 # 更换优选域名 / Reality SNI / 节点信息
 change_start_port() {
-  local OLD_PORTS OLD_START_PORT OLD_CONSECUTIVE_PORTS
+  local _json _tag _port
+  local _pub_ports=() _int_ports=()
   local _STEP_NUM_BAK="${STEP_NUM-}" _TOTAL_STEPS_BAK="${TOTAL_STEPS-}"
   [ ! -s "$WORK_DIR/inbound.json" ] && error " $(text 70) "
-  OLD_PORTS=$(grep -v '^//' "$WORK_DIR/inbound.json" | $WORK_DIR/jq -r '.inbounds[].port' 2>/dev/null)
-  [ -z "$OLD_PORTS" ] && error " $(text 70) "
-  OLD_START_PORT=$(awk 'NR == 1 { min = $0 } { if ($0 < min) min = $0 } END {print min}' <<< "$OLD_PORTS")
-  OLD_CONSECUTIVE_PORTS=$(awk 'END { print NR }' <<< "$OLD_PORTS")
+  _json=$(grep -v '^//' "$WORK_DIR/inbound.json")
+  [ -z "$_json" ] && error " $(text 70) "
+
+  # 只有直连协议的端口需要对外，内部协议端口由脚本自动管理
+  while IFS=$'\t' read -r _tag _port; do
+    [ -z "$_tag" ] || [ -z "$_port" ] && continue
+    if is_internal_tag "$_tag"; then
+      _int_ports+=("$_port")
+    else
+      _pub_ports+=("$_port")
+    fi
+  done < <($WORK_DIR/jq -r '.inbounds[] | [.tag, .port] | @tsv' <<< "$_json" 2>/dev/null)
+
+  [ "${#_pub_ports[@]}" -eq 0 ] && info " $(text 197) " && return
+
+  local OLD_START_PORT=$(printf '%s\n' "${_pub_ports[@]}" | sort -n | head -1)
+  local OLD_CONSECUTIVE_PORTS=${#_pub_ports[@]}
   unset STEP_NUM TOTAL_STEPS
   START_PORT=''
+  # 当前服务自身占用的端口不参与占用检测，允许整体平移
+  PORT_CHECK_IGNORE=("${_pub_ports[@]}" "${_int_ports[@]}")
   input_start_port "$OLD_CONSECUTIVE_PORTS"
+  PORT_CHECK_IGNORE=()
   STEP_NUM="$_STEP_NUM_BAK"
   TOTAL_STEPS="$_TOTAL_STEPS_BAK"
   [ -z "$START_PORT" ] && info " $(text 103) " && return
   [ "$START_PORT" = "$OLD_START_PORT" ] && info " $(text 103) " && return
 
-  grep -v '^//' "$WORK_DIR/inbound.json"     | $WORK_DIR/jq --argjson start "$START_PORT" '.inbounds |= (to_entries | map(.value.port = ($start + .key) | .value))'     > "$TEMP_DIR/inbound_tmp.json"     && mv "$TEMP_DIR/inbound_tmp.json" "$WORK_DIR/inbound.json" || error " $(text 38) "
+  [ -z "$NGINX_PORT" ] && [ -s "$WORK_DIR/nginx.conf" ] && NGINX_PORT=$(awk '/listen[[:space:]]+[0-9]+[[:space:]]*;/{gsub(/;/, "", $2); print $2; exit}' "$WORK_DIR/nginx.conf")
+  NGINX_PORT=${NGINX_PORT:-"$NGINX_PORT_DEFAULT"}
+
+  # 公网端口按原端口升序重映射，保持普通 / WARP 的先后关系
+  declare -A _new_port_map=()
+  local _sorted_pub_ports=($(printf '%s\n' "${_pub_ports[@]}" | sort -n))
+  local _i=0
+  for _port in "${_sorted_pub_ports[@]}"; do
+    _new_port_map["$_port"]=$(( START_PORT + _i ))
+    (( _i++ )) || true
+  done
+
+  # 内部端口若落入新的公网段，整体迁到本地端口池，避免端口冲突
+  local _need_realloc_int=false
+  for _port in "${_int_ports[@]}"; do
+    if [ "$_port" -ge "$START_PORT" ] && [ "$_port" -lt $(( START_PORT + OLD_CONSECUTIVE_PORTS )) ]; then
+      _need_realloc_int=true
+      break
+    fi
+  done
+  if $_need_realloc_int && [ "${#_int_ports[@]}" -gt 0 ]; then
+    local _new_int_base
+    _new_int_base=$(alloc_internal_port_base "${#_int_ports[@]}" "$START_PORT" "$OLD_CONSECUTIVE_PORTS" "${_pub_ports[@]}" "${_int_ports[@]}") \
+      || error " $(text 195) "
+    local _sorted_int_ports=($(printf '%s\n' "${_int_ports[@]}" | sort -n))
+    local _j=0
+    for _port in "${_sorted_int_ports[@]}"; do
+      _new_port_map["$_port"]=$(( _new_int_base + _j ))
+      (( _j++ )) || true
+    done
+  fi
+
+  # 应用端口映射（键为旧端口，值为新端口）
+  local _map_json="$TEMP_DIR/port_map.json"
+  for _port in "${!_new_port_map[@]}"; do
+    printf '%s\t%s\n' "$_port" "${_new_port_map[$_port]}"
+  done | $WORK_DIR/jq -R -s 'split("\n") | map(select(length > 0) | split("\t") | {(.[0]): (.[1] | tonumber)}) | add // {}' > "$_map_json" \
+    || error " $(text 38) "
+  $WORK_DIR/jq --slurpfile m "$_map_json" '.inbounds |= map(.port = ($m[0][(.port | tostring)] // .port))' <<< "$_json" > "$TEMP_DIR/inbound_tmp.json" \
+    && mv "$TEMP_DIR/inbound_tmp.json" "$WORK_DIR/inbound.json" || error " $(text 38) "
+  rm -f "$_map_json"
 
   fetch_nodes_value
   [ -s "$WORK_DIR/nginx.conf" ] && json_nginx
@@ -5752,11 +5943,11 @@ change_config() {
 
   [[ -n "$SERVER" && "$SERVER" != '__CDN_UNSET__' ]] && MENU_IDX+=(107) && MENU_KEY+=(cdn) && MENU_VAL+=("${SERVER_DISPLAY:-$SERVER}")
   [ -n "$TLS_SERVER" ] && MENU_IDX+=(108) && MENU_KEY+=(sni) && MENU_VAL+=("$TLS_SERVER")
-  local PORTS_NOW=$(grep -v '^//' "$WORK_DIR/inbound.json" 2>/dev/null | $WORK_DIR/jq -r '.inbounds[].port' 2>/dev/null)
+  # 只统计直连协议的对外端口，WS/XHTTP 内部端口不在这里修改
+  local PORTS_NOW=$(grep -v '^//' "$WORK_DIR/inbound.json" 2>/dev/null | $WORK_DIR/jq -r '.inbounds[] | select((.tag | split(" ")[-1] | sub("-warp$"; "")) as $t | (["vless-ws", "vmess-ws", "trojan-ws", "ss-ws", "xhttp-h1.1-cdn"] | index($t)) == null) | .port' 2>/dev/null)
   if [ -n "$PORTS_NOW" ]; then
     local PORTS_NOW_START=$(awk 'NR == 1 { min = $0 } { if ($0 < min) min = $0 } END {print min}' <<< "$PORTS_NOW")
-    local PORTS_NOW_COUNT=$(awk 'END { print NR }' <<< "$PORTS_NOW")
-    local PORTS_NOW_END=$((PORTS_NOW_START + PORTS_NOW_COUNT - 1))
+    local PORTS_NOW_END=$(awk 'NR == 1 { max = $0 } { if ($0 > max) max = $0 } END {print max}' <<< "$PORTS_NOW")
     MENU_IDX+=(119) && MENU_KEY+=(ports) && MENU_VAL+=("${PORTS_NOW_START} - ${PORTS_NOW_END}")
   fi
   [ -n "$NODE_NAME" ] && MENU_IDX+=(109) && MENU_KEY+=(name) && MENU_VAL+=("$NODE_NAME")

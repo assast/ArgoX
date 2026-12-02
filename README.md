@@ -20,6 +20,10 @@
 
 * * *
 ## 更新信息
+2026.12.02 v2.0.27 协议菜单精简：交互式安装与 `argox -r` 只显示 **VLESS + WS**、**SOCKS5 Direct** 两种协议，其余协议保留完整实现但不再出现在选择列表（`argox.sh` 中 `SELECTABLE_PROTOCOLS='em'`，置空可恢复全部）；隐藏协议仍可在 `config.conf` 里按字母直接指定
+
+2026.12.02 v2.0.26 端口分段：VLESS + WS / VMess + WS / Trojan + WS / Shadowsocks + WS / VLESS + XHTTP CDN 只监听 `127.0.0.1`，本地端口改为自动分配（默认从 20000 起），不再占用起始端口段；起始端口只分给直连协议，因此「VLESS + WS + SOCKS5」组合下 SOCKS5 直接使用默认 55023。`argox -d` 改起始端口时只平移直连端口，内部端口与新范围冲突时会自动迁移
+
 2026.12.02 v2.0.25 新增 SOCKS5 Direct 协议（`m`）：公网端口 + 用户名/密码认证（用户名固定 `argox`，密码复用 UUID），支持原生与 WARP 双出口；安装时可勾选，也可用 `argox -r` 随时增删，节点信息输出 Clash / Shadowrocket / v2rayN / Throne / sing-box 的 socks5 链接
 
 2026.12.02 v2.0.24 WARP endpoint 改为按主机能力选择：有可用 IPv6 出口时用官方域名 `engage.cloudflareclient.com:2408`（交给 Cloudflare 调度），纯 IPv4 主机回落 IP 字面量。背景：Xray 解析 peer 域名时不看 `domainStrategy`，只要 DNS 有 AAAA 就一定走 IPv6，纯 IPv4 主机会 `sendto: network is unreachable`，WARP 节点全挂；v2.0.22 一律锁 IP 过于粗暴，这里改为按能力分流
@@ -138,9 +142,10 @@
 * 使用 CloudFlare 的 Argo 隧道，使用 TLS 加密通信，可以将应用程序流量安全地传输到 Cloudflare 网络，提高了应用程序的安全性和可靠性。此外，Argo Tunnel 也可以防止 IP 泄露和 DDoS 攻击等网络威胁；
 * Argo 是内网穿透的隧道，既 Xray 的 inbound 不对外暴露端口增加安全性，也不用做伪装网浪费资源，还支持 Cloudflare 的全部端口，不会死守 443 被封，同时服务端输出 Argo Ws 数据流，大大简化数据处理流程，提高响应，tls 由 cf 提供，避免多重 tls；
 * Argo 隧道既支持临时隧道，又支持通过 Token 或者 cloudflared Cli 方式申请的固定域名，直接优选 + 隧道，不需要申请域名证书，并可以在安装后随时转换；
-* **安装时可按需多选协议**，支持 12 种协议：VLESS + Reality Vision、Hysteria2、VLESS + Reality gRPC、VLESS + WS、VMess + WS、Trojan + WS、Shadowsocks + WS、VLESS + XHTTP、VLESS + XHTTP Direct、Trojan Direct、Shadowsocks 2022 Direct、SOCKS5 Direct；安装后支持随时增删协议（`argox -r`）；
+* **安装时可按需多选协议**：内置 12 种协议实现（VLESS + Reality Vision、Hysteria2、VLESS + Reality gRPC、VLESS + WS、VMess + WS、Trojan + WS、Shadowsocks + WS、VLESS + XHTTP、VLESS + XHTTP Direct、Trojan Direct、Shadowsocks 2022 Direct、SOCKS5 Direct），交互菜单默认只显示 **VLESS + WS** 与 **SOCKS5 Direct**，其余协议隐藏；安装后支持随时增删协议（`argox -r`）；
 * Hysteria2、VLESS + XHTTP Direct、Trojan Direct 使用自签证书直连；更换 TLS 域名时会自动同步重新生成自签证书；
 * Nginx 作为 WS/XHTTP 协议的统一对外分流入口，Reality、Hysteria2、Trojan Direct、Shadowsocks 2022 Direct、SOCKS5 Direct 与 XHTTP Direct 可按各自模式直连，架构简洁；
+* WS/XHTTP 入站只监听 `127.0.0.1`，本地端口自动分配，不占用对外起始端口段；起始端口只分配给 Reality / Hysteria2 / Trojan Direct / Shadowsocks / SOCKS5 等直连协议，安装时不再为 WS 协议填写端口；
 * 内置 warp 链式代理解锁 chatGPT；选择任一协议时会同时生成 **原生出口** 与 **套 WARP 出口** 两个节点（节点名带 `-warp` 后缀）；安装时自动注册独立 free WARP 账号并持久化，重启后出口 IP 通常不变；需要尝试换出口时可用 `argox -p` 换 Endpoint（轻，支持随机）或 `argox -w` 多轮重注册并轮换 Endpoint（重，默认最多 3 轮并探测出口 IP）；
 * 节点信息输出到 V2rayN / Clash Meta / 小火箭 / Throne / Sing-box (SFI, SFA, SFM)，订阅自动适配客户端，一个订阅 url 走天下；
 * 极速安装，即可交互式安装，也可像 docker compose 一样的非交互式安装，提前把所有的参数放到一个配置文件，全程不到 5 秒。
