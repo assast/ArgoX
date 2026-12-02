@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # 当前脚本版本号
-VERSION='2.0.23 (2026.12.02)'
+VERSION='2.0.24 (2026.12.02)'
 
 # Github 反代加速代理
 GITHUB_PROXY=('https://hub.glowp.xyz/' 'https://proxy.vvvv.ee/')
@@ -76,8 +76,8 @@ mkdir -p "$TEMP_DIR"
 
 E[0]="Language:\n 1. English (default) \n 2. 简体中文"
 C[0]="${E[0]}"
-E[1]="v2.0.23: 1. Stop rewriting systemd units when nothing changed (no endless daemon-reload warnings); 2. Domain endpoint migration now uses the default anycast IP"
-C[1]="v2.0.23: 1. unit 文件无变化时不再重写（避免 systemd 一直提示需 daemon-reload）；2. 域名 endpoint 迁移改用默认 anycast IP，避免随机换到不回包的端点"
+E[1]="v2.0.24: WARP endpoint picked by capability - official domain when IPv6 is available, IPv4 literal on IPv4-only hosts"
+C[1]="v2.0.24: WARP endpoint 按主机能力选择——有 IPv6 出口用官方域名，纯 IPv4 主机回落 IP"
 E[2]="Project to create Argo tunnels and Xray specifically for VPS, detailed:[https://github.com/fscarmen/argox]\n Features:\n\t • Allows the creation of Argo tunnels via Token, Json and ad hoc methods. User can easily obtain the json at https://fscarmen.cloudflare.now.cc .\n\t • Extremely fast installation method, saving users time.\n\t • Support system: Ubuntu, Debian, CentOS, Alpine and Arch Linux 3.\n\t • Support architecture: AMD,ARM and s390x\n"
 C[2]="本项目专为 VPS 添加 Argo 隧道及 Xray,详细说明: [https://github.com/fscarmen/argox]\n 脚本特点:\n\t • 允许通过 Token, Json 及 临时方式来创建 Argo 隧道,用户通过以下网站轻松获取 json: https://fscarmen.cloudflare.now.cc\n\t • 极速安装方式,大大节省用户时间\n\t • 智能判断操作系统: Ubuntu 、Debian 、CentOS 、Alpine 和 Arch Linux,请务必选择 LTS 系统\n\t • 支持硬件结构类型: AMD 和 ARM\n"
 E[3]="Input errors up to 5 times.The script is aborted."
@@ -805,31 +805,44 @@ warp_endpoint_is_ip() {
   return 1
 }
 
-# 选择 WireGuard endpoint：自定义 > custom 文件 > 候选 IP 连通性探测 > 默认
+# 本机是否有可用 IPv6 出口（有全局地址且默认路由可达）
+# 域名 endpoint 只有在有 IPv6 时才是安全的：Xray 解析 peer 域名时不看
+# domainStrategy，有 AAAA 就一定走 IPv6
+has_ipv6() {
+  ip -6 addr show scope global 2>/dev/null | grep -q 'inet6' || return 1
+  ip -6 route get 2606:4700:4700::1111 2>/dev/null | grep -q 'via' || return 1
+  return 0
+}
+
+# WARP 官方域名 endpoint（有 IPv6 时优先用它，交给 Cloudflare 调度）
+WARP_ENDPOINT_DOMAIN='engage.cloudflareclient.com:2408'
+
+# 选择 WireGuard endpoint：自定义 > custom 文件 > 候选 IP 连通性探测 > 域名(仅 IPv6) > 默认
 pick_warp_endpoint() {
   local _ep _c
-  if [ -n "${WARP_ENDPOINT:-}" ] && warp_endpoint_is_ip "$WARP_ENDPOINT"; then
+  if [ -n "${WARP_ENDPOINT:-}" ] && { warp_endpoint_is_ip "$WARP_ENDPOINT" || has_ipv6; }; then
     printf '%s' "$WARP_ENDPOINT"
     return
   fi
   if [ -s "$CUSTOM_FILE" ]; then
     _ep=$(awk -F= '/^warpEndpoint=/{print $2; exit}' "$CUSTOM_FILE" 2>/dev/null)
-    [ -n "$_ep" ] && warp_endpoint_is_ip "$_ep" && { printf '%s' "$_ep"; return; }
+    [ -n "$_ep" ] && { warp_endpoint_is_ip "$_ep" || has_ipv6; } && { printf '%s' "$_ep"; return; }
   fi
   for _c in "${WARP_ENDPOINT_CANDIDATES[@]}"; do
     warp_endpoint_reachable "$_c" && { printf '%s' "$_c"; return; }
   done
+  has_ipv6 && { printf '%s' "$WARP_ENDPOINT_DOMAIN"; return; }
   printf '%s' "${WARP_ENDPOINT_DEFAULT}"
 }
 
 # 解析最终使用的 endpoint：内存值 > 传入候选 > 候选池，且必须是 IP 字面量
 resolve_warp_endpoint() {
   local _cand="${1:-}"
-  if [ -n "${WARP_ENDPOINT:-}" ] && warp_endpoint_is_ip "$WARP_ENDPOINT"; then
+  if [ -n "${WARP_ENDPOINT:-}" ] && { warp_endpoint_is_ip "$WARP_ENDPOINT" || has_ipv6; }; then
     printf '%s' "$WARP_ENDPOINT"
     return
   fi
-  if [ -n "$_cand" ] && warp_endpoint_is_ip "$_cand"; then
+  if [ -n "$_cand" ] && { warp_endpoint_is_ip "$_cand" || has_ipv6; }; then
     printf '%s' "$_cand"
     return
   fi
@@ -959,7 +972,7 @@ ensure_warp_credentials() {
     if [ -s "$CUSTOM_FILE" ]; then
       _ep=$(awk -F= '/^warpEndpoint=/{print $2; exit}' "$CUSTOM_FILE" 2>/dev/null)
       _mtu=$(awk -F= '/^warpMtu=/{print $2; exit}' "$CUSTOM_FILE" 2>/dev/null)
-      [ -n "$_ep" ] && warp_endpoint_is_ip "$_ep" && WARP_ENDPOINT="$_ep"
+      [ -n "$_ep" ] && { warp_endpoint_is_ip "$_ep" || has_ipv6; } && WARP_ENDPOINT="$_ep"
       [ -n "$_mtu" ] && WARP_MTU="$_mtu"
     fi
   fi
@@ -6235,9 +6248,10 @@ if [ -s "$WORK_DIR/outbound.json" ] && [ -x "$WORK_DIR/jq" ]; then
       fi
     fi
   fi
-  # 参数优化：outbound 仍是域名 endpoint 时换成 IP 候选
-  # （域名在纯 IPv4 主机上会被解析成 AAAA，wireguard 握手发不出去，WARP 节点全挂）
-  if [ -n "$_CUR_EP" ] && ! warp_endpoint_is_ip "$_CUR_EP"; then
+  # 参数优化：纯 IPv4 主机上 outbound 仍是域名 endpoint 时换成 IP
+  # （域名会被解析成 AAAA，wireguard 握手发不出去，WARP 节点全挂）；
+  # 有 IPv6 出口的主机保持域名不动，交给 Cloudflare 调度
+  if [ -n "$_CUR_EP" ] && ! warp_endpoint_is_ip "$_CUR_EP" && ! has_ipv6; then
     # 用默认 anycast 而不是随机候选：候选池里有握手不回包的地址，随机可能换到坏端点
     _NEW_EP="$WARP_ENDPOINT_DEFAULT"
     if [ -n "$_NEW_EP" ]; then

@@ -20,6 +20,8 @@
 
 * * *
 ## 更新信息
+2026.12.02 v2.0.24 WARP endpoint 改为按主机能力选择：有可用 IPv6 出口时用官方域名 `engage.cloudflareclient.com:2408`（交给 Cloudflare 调度），纯 IPv4 主机回落 IP 字面量。背景：Xray 解析 peer 域名时不看 `domainStrategy`，只要 DNS 有 AAAA 就一定走 IPv6，纯 IPv4 主机会 `sendto: network is unreachable`，WARP 节点全挂；v2.0.22 一律锁 IP 过于粗暴，这里改为按能力分流
+
 2026.12.02 v2.0.23 1. 修复 unit 加固逻辑的副作用：无变化时不再重写 `/etc/systemd/system/{argo,xray}.service`，避免每次运行 `argox` 都刷新 mtime、让 systemd 一直提示 “unit file changed on disk, run daemon-reload”；2. 域名 endpoint 迁移改用默认 anycast IP（`162.159.192.1:2408`），候选池里存在不回包的地址，随机挑选可能换到坏端点
 
 2026.12.02 v2.0.22 修复纯 IPv4 主机上 WARP 节点全部不可用：`warpEndpoint` 强制使用 IP 字面量。原因是从候选池兜底选到了 `engage.cloudflareclient.com:2408`，Xray 会把它解析成 AAAA（IPv6），机器没有 IPv6 路由时 wireguard 握手包直接发不出去（`sendto: network is unreachable`），表现为直连节点正常、WARP 节点全挂；已装环境运行任意 `argox` 命令会自动把域名 endpoint 换成 IP 并重写 outbound
