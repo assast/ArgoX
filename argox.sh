@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # 当前脚本版本号
-VERSION='2.0.20 (2026.07.26)'
+VERSION='2.0.21 (2026.12.02)'
 
 # Github 反代加速代理
 GITHUB_PROXY=('https://hub.glowp.xyz/' 'https://proxy.vvvv.ee/')
@@ -77,8 +77,8 @@ mkdir -p "$TEMP_DIR"
 
 E[0]="Language:\n 1. English (default) \n 2. 简体中文"
 C[0]="${E[0]}"
-E[1]="v2.0.20: One-click local socks probe for WARP/direct exit (argox -s / menu)"
-C[1]="v2.0.20: 一键本地 socks 探测 WARP/直连出口（argox -s / 菜单）"
+E[1]="v2.0.21: Fix argo/xray not restarting after a few crashes; new menu item 16: service watchdog (1/5/10/30/60 min)"
+C[1]="v2.0.21: 修复 argo/xray 停止后不再自动拉起；新增菜单第 16 项服务守护（1/5/10/30/60 分钟可选）"
 E[2]="Project to create Argo tunnels and Xray specifically for VPS, detailed:[https://github.com/fscarmen/argox]\n Features:\n\t • Allows the creation of Argo tunnels via Token, Json and ad hoc methods. User can easily obtain the json at https://fscarmen.cloudflare.now.cc .\n\t • Extremely fast installation method, saving users time.\n\t • Support system: Ubuntu, Debian, CentOS, Alpine and Arch Linux 3.\n\t • Support architecture: AMD,ARM and s390x\n"
 C[2]="本项目专为 VPS 添加 Argo 隧道及 Xray,详细说明: [https://github.com/fscarmen/argox]\n 脚本特点:\n\t • 允许通过 Token, Json 及 临时方式来创建 Argo 隧道,用户通过以下网站轻松获取 json: https://fscarmen.cloudflare.now.cc\n\t • 极速安装方式,大大节省用户时间\n\t • 智能判断操作系统: Ubuntu 、Debian 、CentOS 、Alpine 和 Arch Linux,请务必选择 LTS 系统\n\t • 支持硬件结构类型: AMD 和 ARM\n"
 E[3]="Input errors up to 5 times.The script is aborted."
@@ -439,6 +439,32 @@ E[180]="Probe finished."
 C[180]="探测完成。"
 E[181]="Run outbound probe now? [y/N]:"
 C[181]="是否立即探测出站出口？ [y/N]:"
+E[182]="Service watchdog (argox menu)"
+C[182]="服务守护 (watchdog)"
+E[183]="Watchdog: not enabled"
+C[183]="服务守护：未启用"
+E[184]="Enable watchdog? It brings argo/xray back when they stop unexpectedly. [y/N]:"
+C[184]="是否启用服务守护？argo/xray 异常停止时自动拉起。 [y/N]:"
+E[185]="Watchdog: enabled, every \${_wd_min} minute(s)"
+C[185]="服务守护：已启用，每 \${_wd_min} 分钟检查一次"
+E[186]=" 1. 1 minute\n 2. 5 minutes\n 3. 10 minutes\n 4. 30 minutes\n 5. 60 minutes"
+C[186]=" 1. 1 分钟\n 2. 5 分钟\n 3. 10 分钟\n 4. 30 分钟\n 5. 60 分钟"
+E[187]="Enter the number (default 1):"
+C[187]="请输入序号（默认 1）:"
+E[188]="Watchdog enabled: checks every \${_wd_min} minute(s)."
+C[188]="已启用服务守护：每 \${_wd_min} 分钟检查一次。"
+E[189]="Watchdog disabled."
+C[189]="已关闭服务守护。"
+E[190]="Watchdog relies on systemd and is not supported on this system."
+C[190]="服务守护依赖 systemd，当前系统不支持。"
+E[191]=" 1. Disable\n 2. Change interval\n 0. Back"
+C[191]=" 1. 关闭\n 2. 修改检查间隔\n 0. 返回"
+E[192]="Choose:"
+C[192]="请选择:"
+E[193]="Watchdog interval unchanged."
+C[193]="服务守护检查间隔未变更。"
+E[194]="Cancelled."
+C[194]="已取消。"
 
 # 自定义字体彩色，read 函数
 warning() { echo -e "\033[31m\033[01m$*\033[0m"; }         # 红色
@@ -1946,6 +1972,17 @@ cmd_systemctl() {
       systemctl enable --now $APP >/dev/null 2>&1
     fi
 
+  elif [ "$ENABLE_DISABLE" = 'stop' ]; then
+    # 只停服务、保留开机自启；用于改写配置/换二进制的临时停服，
+    # 避免中途 Ctrl+C 或报错退出后服务停留在 disabled 状态
+    if [ "$SYSTEM" = 'Alpine' ]; then
+      rc-service $APP stop >/dev/null 2>&1
+    elif [ "$IS_CENTOS" = 'CentOS7' ]; then
+      systemctl stop $APP >/dev/null 2>&1
+      [[ "$APP" = 'xray' && "$IS_NGINX" = 'is_nginx' ]] && [ -s $WORK_DIR/nginx.conf ] && nginx_stop
+    else
+      systemctl stop $APP >/dev/null 2>&1
+    fi
   elif [ "$ENABLE_DISABLE" = 'disable' ]; then
     if [ "$SYSTEM" = 'Alpine' ]; then
       rc-service $APP stop >/dev/null 2>&1
@@ -1976,6 +2013,118 @@ cmd_systemctl() {
       systemctl is-active $APP
     fi
   fi
+}
+
+# 服务守护：systemd timer 定时检查 argo/xray，已启用但没在跑就拉起
+# 只在 unit 仍是 enabled 时动作，尊重 argox -a / 菜单里的主动停用
+WATCHDOG_SCRIPT="$WORK_DIR/watchdog.sh"
+WATCHDOG_SERVICE='/etc/systemd/system/argox-watchdog.service'
+WATCHDOG_TIMER='/etc/systemd/system/argox-watchdog.timer'
+WATCHDOG_INTERVALS=(1 5 10 30 60)
+
+# 输出当前检查间隔（分钟），未启用输出 0
+watchdog_status() {
+  local _min=''
+  command -v systemctl >/dev/null 2>&1 || { printf '0'; return; }
+  [ -s "$WATCHDOG_TIMER" ] || { printf '0'; return; }
+  systemctl is-enabled --quiet argox-watchdog.timer 2>/dev/null || { printf '0'; return; }
+  _min=$(awk -F'=' '/^OnUnitActiveSec=/{gsub(/[^0-9]/, "", $2); print $2; exit}' "$WATCHDOG_TIMER" 2>/dev/null)
+  printf '%s' "${_min:-1}"
+}
+
+watchdog_install() {
+  local _min="${1:-1}"
+  cat > "$WATCHDOG_SCRIPT" << 'EOF'
+#!/bin/sh
+# ArgoX 服务守护：服务已启用（未被 argox -a 主动停用）却没在跑时拉起
+for app in argo xray; do
+  systemctl is-enabled --quiet "$app" 2>/dev/null || continue
+  systemctl is-active --quiet "$app" && continue
+  systemctl reset-failed "$app" >/dev/null 2>&1
+  systemctl start "$app" >/dev/null 2>&1
+done
+EOF
+  chmod +x "$WATCHDOG_SCRIPT"
+
+  cat > "$WATCHDOG_SERVICE" << EOF
+[Unit]
+Description=ArgoX service watchdog
+
+[Service]
+Type=oneshot
+ExecStart=$WATCHDOG_SCRIPT
+EOF
+
+  cat > "$WATCHDOG_TIMER" << EOF
+[Unit]
+Description=ArgoX service watchdog timer
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=${_min}min
+AccuracySec=10s
+Unit=argox-watchdog.service
+
+[Install]
+WantedBy=timers.target
+EOF
+
+  systemctl daemon-reload >/dev/null 2>&1
+  systemctl enable argox-watchdog.timer >/dev/null 2>&1
+  systemctl restart argox-watchdog.timer >/dev/null 2>&1
+}
+
+watchdog_remove() {
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl disable --now argox-watchdog.timer >/dev/null 2>&1
+    systemctl stop argox-watchdog.service >/dev/null 2>&1
+  fi
+  rm -f "$WATCHDOG_TIMER" "$WATCHDOG_SERVICE" "$WATCHDOG_SCRIPT"
+  if command -v systemctl >/dev/null 2>&1; then
+    systemctl daemon-reload >/dev/null 2>&1
+  fi
+  return 0
+}
+
+# 菜单开关：启用/关闭服务守护，或修改检查间隔
+change_watchdog() {
+  check_install
+  command -v systemctl >/dev/null 2>&1 || error " $(text 190) "
+
+  local _wd_min _choice _idx
+  _wd_min=$(watchdog_status)
+
+  if [ "$_wd_min" = '0' ]; then
+    hint "\n $(text 183) \n"
+    reading "\n $(text 184) " _choice
+    [[ "${_choice,,}" =~ ^y ]] || { info " $(text 194) "; return 0; }
+    hint "\n $(text 186) "
+    reading "\n $(text 187) " _idx
+    [[ "$_idx" =~ ^[1-5]$ ]] || _idx=1
+    _wd_min=${WATCHDOG_INTERVALS[$((_idx - 1))]}
+    watchdog_install "$_wd_min"
+    info "\n $(text 188) \n"
+    return 0
+  fi
+
+  hint "\n $(text 185) \n"
+  hint " $(text 191) "
+  reading "\n $(text 192) " _choice
+  case "$_choice" in
+    1)
+      watchdog_remove
+      info "\n $(text 189) \n"
+      ;;
+    2)
+      hint "\n $(text 186) "
+      reading "\n $(text 187) " _idx
+      [[ "$_idx" =~ ^[1-5]$ ]] || { info " $(text 193) "; return 0; }
+      _wd_min=${WATCHDOG_INTERVALS[$((_idx - 1))]}
+      watchdog_install "$_wd_min"
+      info "\n $(text 188) \n"
+      ;;
+    *) info " $(text 194) " ;;
+  esac
 }
 
 check_system_info() {
@@ -3943,6 +4092,8 @@ EOF
 Description=Cloudflare Tunnel
 After=network-online.target
 Wants=network-online.target
+StartLimitIntervalSec=0
+StartLimitBurst=0
 
 [Service]
 Type=simple
@@ -3950,8 +4101,7 @@ NoNewPrivileges=yes
 TimeoutStartSec=0
 ExecStart=$ARGO_RUNS
 Restart=always
-RestartSec=5s
-StartLimitIntervalSec=0
+RestartSec=3s
 
 [Install]
 WantedBy=multi-user.target"
@@ -3963,6 +4113,8 @@ Description=Xray Service
 Documentation=https://github.com/XTLS/Xray-core
 After=network-online.target
 Wants=network-online.target
+StartLimitIntervalSec=0
+StartLimitBurst=0
 
 [Service]
 User=root"
@@ -3971,9 +4123,8 @@ ExecStartPre=/bin/bash -c 'nginx -c $WORK_DIR/nginx.conf -s reload 2>/dev/null |
     XRAY_SERVICE+="
 ExecStart=$WORK_DIR/xray run -c $WORK_DIR/inbound.json -c $WORK_DIR/outbound.json
 Restart=always
-RestartSec=5s
+RestartSec=3s
 RestartPreventExitStatus=23
-StartLimitIntervalSec=0
 
 [Install]
 WantedBy=multi-user.target"
@@ -5066,7 +5217,7 @@ change_protocols() {
     done
   done
 
-  cmd_systemctl disable xray
+  cmd_systemctl stop xray
 
   local _HAS_HY2_ADD=false _HAS_HY2_KEEP=false
   for t in "${ADD_TAGS[@]}"; do [ "$t" = 'hysteria2' ] && _HAS_HY2_ADD=true && break; done
@@ -5408,7 +5559,7 @@ change_argo() {
   # 切换前确保 NGINX_PORT 有值（优先从 nginx.conf 读取，兜底默认值）
   case "$CHANGE_TO" in
     1 )
-      cmd_systemctl disable argo
+      cmd_systemctl stop argo
       [ -s $WORK_DIR/tunnel.json ] && rm -f $WORK_DIR/tunnel.{json,yml}
       if [ "$SYSTEM" = 'Alpine' ]; then
         local ARGS="--edge-ip-version auto --no-autoupdate --url http://localhost:${NGINX_PORT}"
@@ -5426,7 +5577,7 @@ change_argo() {
         reading "\n $(text 86) " ARGO_AUTH
       fi
       argo_variable
-      cmd_systemctl disable argo
+      cmd_systemctl stop argo
       if [ -n "$ARGO_TOKEN" ]; then
         [ -s $WORK_DIR/tunnel.json ] && rm -f $WORK_DIR/tunnel.{json,yml}
         if [ "$SYSTEM" = 'Alpine' ]; then
@@ -5707,6 +5858,7 @@ uninstall() {
   if [ -d $WORK_DIR ]; then
     cmd_systemctl disable argo >/dev/null 2>&1
     cmd_systemctl disable xray >/dev/null 2>&1
+    watchdog_remove
     purge_managed_firewall_rules >/dev/null 2>&1 || true
     local _NGINX_MASTER
     _NGINX_MASTER=$(ps -eo pid,args | awk '/nginx: master process.*\/etc\/argox\/nginx.conf/{print $1;exit}')
@@ -5742,7 +5894,7 @@ version() {
   if [ "${UPDATE[0],,}" = 'y' ]; then
     wget --no-check-certificate -O $TEMP_DIR/cloudflared ${GH_PROXY}https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-$ARGO_ARCH
     if [ -s $TEMP_DIR/cloudflared ]; then
-      cmd_systemctl disable argo
+      cmd_systemctl stop argo
       chmod +x $TEMP_DIR/cloudflared && mv $TEMP_DIR/cloudflared $WORK_DIR/cloudflared
       cmd_systemctl enable argo
       cmd_systemctl status argo &>/dev/null && info " Argo $(text 28) $(text 37)" || error " Argo $(text 28) $(text 38) "
@@ -5753,7 +5905,7 @@ version() {
   if [ "${UPDATE[1],,}" = 'y' ]; then
     wget --no-check-certificate -O $TEMP_DIR/Xray-linux-$XRAY_ARCH.zip ${GH_PROXY}https://github.com/XTLS/Xray-core/releases/latest/download/Xray-linux-$XRAY_ARCH.zip
     if [ -s $TEMP_DIR/Xray-linux-$XRAY_ARCH.zip ]; then
-      cmd_systemctl disable xray
+      cmd_systemctl stop xray
       unzip -qo $TEMP_DIR/Xray-linux-$XRAY_ARCH.zip xray *.dat -d $WORK_DIR; rm -f $TEMP_DIR/Xray*.zip
       cmd_systemctl enable xray
       cmd_systemctl status xray &>/dev/null && info " Xray $(text 28) $(text 37)" || error " Xray $(text 28) $(text 38) "
@@ -5807,6 +5959,10 @@ menu_setting() {
     OPTION[13]="13.  $(text 33)"
     OPTION[14]="14.  $(text 51)"
     OPTION[15]="15.  $(text 57)"
+    if command -v systemctl >/dev/null 2>&1; then
+      local _WD_NOW=$(watchdog_status)
+      [ "$_WD_NOW" = '0' ] && OPTION[16]="16.  $(text 182)" || OPTION[16]="16.  $(text 182) [${_WD_NOW} min]"
+    fi
 
     ACTION[1]() { export_list; exit 0; }
     [[ ${STATUS[0]} = "$(text 28)" ]] &&
@@ -5843,6 +5999,7 @@ menu_setting() {
     ACTION[13]() { uninstall; exit; }
     ACTION[14]() { bash <(wget --no-check-certificate -qO- ${GH_PROXY}https://raw.githubusercontent.com/fscarmen/sing-box/main/sing-box.sh) -$L; exit; }
     ACTION[15]() { bash <(wget --no-check-certificate -qO- ${GH_PROXY}https://raw.githubusercontent.com/fscarmen/sba/main/sba.sh) -$L; exit; }
+    ACTION[16]() { change_watchdog; exit; }
 
   else
     OPTION[1]="1.  $(text 77)"
@@ -5916,76 +6073,78 @@ fi
 # 1) nginx: ^/path 会抢匹配 /path-warp → 加 $ 锚定
 # 2) outbound: WARP 改用 sockopt.dialerProxy，并加固 wireguard
 # 3) 公共 WARP 账号 / 旧 MTU / 域名 endpoint → 注册独立账号并重写 outbound
-# 4) systemd unit: Restart=always + StartLimitIntervalSec=0，避免偶发崩溃后不拉起
+# 4) systemd unit: Restart=always + StartLimit* 放 [Unit]，避免偶发崩溃后不拉起
+
+# 规范化 systemd unit，返回 0 表示有改动，1 表示无需改动
+# 关键点: StartLimitIntervalSec= / StartLimitBurst= 属于 [Unit] 段，写在 [Service] 里
+#         在部分 systemd 版本会被忽略，云隧断线/崩溃重启几次后就会进入 failed 且不再拉起
+harden_systemd_unit() {
+  local _unit="$1" _restart_sec="${2:-3s}" _bak
+  [ -s "$_unit" ] || return 1
+  grep -q '^\[Unit\]' "$_unit" || return 1
+  _bak=$(mktemp 2>/dev/null) || return 1
+  cp -f "$_unit" "$_bak" 2>/dev/null || { rm -f "$_bak"; return 1; }
+
+  # Restart 策略: 一律 always + 固定间隔
+  sed -i -E 's/^Restart=(no|on-failure|on-abnormal|on-abort)$/Restart=always/' "$_unit"
+  grep -qE '^Restart=' "$_unit" || sed -i '/^\[Service\]/a Restart=always' "$_unit"
+  grep -qE '^RestartSec=' "$_unit" || sed -i "/^Restart=always/a RestartSec=${_restart_sec}" "$_unit"
+
+  # 启动限速: 清掉所有段里的旧写法，统一在 [Unit] 段末尾声明为不限制
+  # （StartLimit* 属于 [Unit] 段，写在 [Service] 里部分 systemd 版本会忽略）
+  if awk '
+    /^\[/ {
+      if (_in_unit && !_done) { print "StartLimitIntervalSec=0"; print "StartLimitBurst=0"; _done=1 }
+      for (_i = 0; _i < _blank; _i++) print ""
+      _blank = 0
+      _in_unit = ($0 ~ /^\[Unit\][[:space:]]*$/) ? 1 : 0
+      print; next
+    }
+    /^StartLimit(IntervalSec|Burst)=/ { next }
+    /^[[:space:]]*$/ { _blank++; next }
+    {
+      for (_i = 0; _i < _blank; _i++) print ""
+      _blank = 0
+      print
+    }
+    END {
+      if (_in_unit && !_done) { print "StartLimitIntervalSec=0"; print "StartLimitBurst=0" }
+      for (_i = 0; _i < _blank; _i++) print ""
+    }
+  ' "$_unit" > "${_unit}.harden" && [ -s "${_unit}.harden" ]; then
+    mv -f "${_unit}.harden" "$_unit"
+  else
+    rm -f "${_unit}.harden"
+  fi
+
+  # 网络就绪依赖
+  grep -qE '^After=network-online\.target' "$_unit" || sed -i 's/^After=network\.target/After=network-online.target/' "$_unit"
+  grep -qE '^After=network-online\.target' "$_unit" || sed -i '/^\[Unit\]/a After=network-online.target' "$_unit"
+  grep -qE '^Wants=network-online\.target' "$_unit" || sed -i '/^After=network-online\.target/a Wants=network-online.target' "$_unit"
+
+  if cmp -s "$_unit" "$_bak"; then
+    rm -f "$_bak"
+    return 1
+  fi
+  rm -f "$_bak"
+  return 0
+}
+
 _NEED_RESTART_XRAY=false
 _NEED_RESTART_ARGO=false
 _NEED_RELOAD_NGINX=false
 _NEED_DAEMON_RELOAD=false
 if [ -s /etc/systemd/system/argo.service ]; then
-  _UNIT_CHANGED=false
-  if grep -qE '^Restart=on-failure' /etc/systemd/system/argo.service 2>/dev/null; then
-    sed -i 's/^Restart=on-failure/Restart=always/' /etc/systemd/system/argo.service
-    _UNIT_CHANGED=true
-  fi
-  if ! grep -qE '^StartLimitIntervalSec=' /etc/systemd/system/argo.service 2>/dev/null; then
-    if grep -qE '^RestartSec=' /etc/systemd/system/argo.service 2>/dev/null; then
-      sed -i '/^RestartSec=/a StartLimitIntervalSec=0' /etc/systemd/system/argo.service
-    else
-      sed -i '/^Restart=/a StartLimitIntervalSec=0' /etc/systemd/system/argo.service
-    fi
-    _UNIT_CHANGED=true
-  fi
-  if ! grep -qE '^RestartSec=' /etc/systemd/system/argo.service 2>/dev/null; then
-    sed -i '/^Restart=/a RestartSec=5s' /etc/systemd/system/argo.service
-    _UNIT_CHANGED=true
-  fi
-  if ! grep -qE '^After=network-online\.target' /etc/systemd/system/argo.service 2>/dev/null; then
-    sed -i 's/^After=network\.target/After=network-online.target/' /etc/systemd/system/argo.service
-    _UNIT_CHANGED=true
-  fi
-  if ! grep -qE '^Wants=network-online\.target' /etc/systemd/system/argo.service 2>/dev/null; then
-    sed -i '/^After=network-online\.target/a Wants=network-online.target' /etc/systemd/system/argo.service
-    _UNIT_CHANGED=true
-  fi
-  if $_UNIT_CHANGED; then
+  if harden_systemd_unit /etc/systemd/system/argo.service 3s; then
     _NEED_DAEMON_RELOAD=true
     _NEED_RESTART_ARGO=true
   fi
-  unset _UNIT_CHANGED
 fi
 if [ -s /etc/systemd/system/xray.service ]; then
-  _UNIT_CHANGED=false
-  if grep -qE '^Restart=on-failure' /etc/systemd/system/xray.service 2>/dev/null; then
-    sed -i 's/^Restart=on-failure/Restart=always/' /etc/systemd/system/xray.service
-    _UNIT_CHANGED=true
-  fi
-  if ! grep -qE '^StartLimitIntervalSec=' /etc/systemd/system/xray.service 2>/dev/null; then
-    if grep -qE '^RestartSec=' /etc/systemd/system/xray.service 2>/dev/null; then
-      sed -i '/^RestartSec=/a StartLimitIntervalSec=0' /etc/systemd/system/xray.service
-    elif grep -qE '^RestartPreventExitStatus=' /etc/systemd/system/xray.service 2>/dev/null; then
-      sed -i '/^RestartPreventExitStatus=/a StartLimitIntervalSec=0' /etc/systemd/system/xray.service
-    else
-      sed -i '/^Restart=/a StartLimitIntervalSec=0' /etc/systemd/system/xray.service
-    fi
-    _UNIT_CHANGED=true
-  fi
-  if ! grep -qE '^RestartSec=' /etc/systemd/system/xray.service 2>/dev/null; then
-    sed -i '/^Restart=/a RestartSec=5s' /etc/systemd/system/xray.service
-    _UNIT_CHANGED=true
-  fi
-  if ! grep -qE '^After=network-online\.target' /etc/systemd/system/xray.service 2>/dev/null; then
-    sed -i 's/^After=network\.target/After=network-online.target/' /etc/systemd/system/xray.service
-    _UNIT_CHANGED=true
-  fi
-  if ! grep -qE '^Wants=network-online\.target' /etc/systemd/system/xray.service 2>/dev/null; then
-    sed -i '/^After=network-online\.target/a Wants=network-online.target' /etc/systemd/system/xray.service
-    _UNIT_CHANGED=true
-  fi
-  if $_UNIT_CHANGED; then
+  if harden_systemd_unit /etc/systemd/system/xray.service 3s; then
     _NEED_DAEMON_RELOAD=true
     _NEED_RESTART_XRAY=true
   fi
-  unset _UNIT_CHANGED
 fi
 if [ -s "$WORK_DIR/nginx.conf" ] && grep -Eq 'location ~ \^[^[:space:]]+-(vl|vm|tr|sh|xh)(-warp)? \{' "$WORK_DIR/nginx.conf" 2>/dev/null; then
   sed -i -E 's|(location ~ \^[^[:space:]]+-(vl|vm|tr|sh|xh)(-warp)?) \{|\1$ {|g' "$WORK_DIR/nginx.conf"
