@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # 当前脚本版本号
-VERSION='2.0.21 (2026.12.02)'
+VERSION='2.0.22 (2026.12.02)'
 
 # Github 反代加速代理
 GITHUB_PROXY=('https://hub.glowp.xyz/' 'https://proxy.vvvv.ee/')
@@ -61,7 +61,6 @@ WARP_ENDPOINT_CANDIDATES=(
   '162.159.193.1:500'
   '162.159.193.1:1701'
   '162.159.193.1:4500'
-  'engage.cloudflareclient.com:2408'
 )
 
 export DEBIAN_FRONTEND=noninteractive
@@ -77,8 +76,8 @@ mkdir -p "$TEMP_DIR"
 
 E[0]="Language:\n 1. English (default) \n 2. 简体中文"
 C[0]="${E[0]}"
-E[1]="v2.0.21: Fix argo/xray not restarting after a few crashes; new menu item 16: service watchdog (1/5/10/30/60 min)"
-C[1]="v2.0.21: 修复 argo/xray 停止后不再自动拉起；新增菜单第 16 项服务守护（1/5/10/30/60 分钟可选）"
+E[1]="v2.0.22: WARP endpoint forced to IPv4/IPv6 literal (domain form resolves to AAAA and breaks WARP on IPv4-only hosts)"
+C[1]="v2.0.22: WARP Endpoint 强制使用 IP 字面量（域名形式在纯 IPv4 主机会解析成 AAAA，WARP 节点全挂）"
 E[2]="Project to create Argo tunnels and Xray specifically for VPS, detailed:[https://github.com/fscarmen/argox]\n Features:\n\t • Allows the creation of Argo tunnels via Token, Json and ad hoc methods. User can easily obtain the json at https://fscarmen.cloudflare.now.cc .\n\t • Extremely fast installation method, saving users time.\n\t • Support system: Ubuntu, Debian, CentOS, Alpine and Arch Linux 3.\n\t • Support architecture: AMD,ARM and s390x\n"
 C[2]="本项目专为 VPS 添加 Argo 隧道及 Xray,详细说明: [https://github.com/fscarmen/argox]\n 脚本特点:\n\t • 允许通过 Token, Json 及 临时方式来创建 Argo 隧道,用户通过以下网站轻松获取 json: https://fscarmen.cloudflare.now.cc\n\t • 极速安装方式,大大节省用户时间\n\t • 智能判断操作系统: Ubuntu 、Debian 、CentOS 、Alpine 和 Arch Linux,请务必选择 LTS 系统\n\t • 支持硬件结构类型: AMD 和 ARM\n"
 E[3]="Input errors up to 5 times.The script is aborted."
@@ -784,8 +783,8 @@ warp_endpoint_reachable() {
     _host=${_ep%:*}
     _port=${_ep##*:}
   fi
-  # IPv6 / 域名 : 跳过 /dev/tcp 粗测，视为可用
-  [[ "$_host" == *:* || "$_host" == *.*[A-Za-z]* || "$_host" == *engage* ]] && return 0
+  # IPv6 跳过 /dev/tcp 粗测，视为可用
+  [[ "$_host" == *:* ]] && return 0
   if command -v timeout >/dev/null 2>&1; then
     timeout 1 bash -c "echo >/dev/tcp/${_host}/${_port}" 2>/dev/null && return 0
   else
@@ -794,21 +793,47 @@ warp_endpoint_reachable() {
   return 1
 }
 
+# endpoint 是否为 IP 字面量
+# 域名形式在纯 IPv4 主机上会被 Xray 解析成 AAAA，握手包直接发不出去
+# （wireguard 日志: sendto: network is unreachable），WARP 节点因此全挂
+warp_endpoint_is_ip() {
+  local _ep="${1:-}" _host
+  [ -n "$_ep" ] || return 1
+  [[ "$_ep" =~ ^\[.+\]:[0-9]+$ ]] && return 0
+  _host=${_ep%:*}
+  [[ "$_host" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] && return 0
+  return 1
+}
+
 # 选择 WireGuard endpoint：自定义 > custom 文件 > 候选 IP 连通性探测 > 默认
 pick_warp_endpoint() {
   local _ep _c
-  if [ -n "${WARP_ENDPOINT:-}" ]; then
+  if [ -n "${WARP_ENDPOINT:-}" ] && warp_endpoint_is_ip "$WARP_ENDPOINT"; then
     printf '%s' "$WARP_ENDPOINT"
     return
   fi
   if [ -s "$CUSTOM_FILE" ]; then
     _ep=$(awk -F= '/^warpEndpoint=/{print $2; exit}' "$CUSTOM_FILE" 2>/dev/null)
-    [ -n "$_ep" ] && { printf '%s' "$_ep"; return; }
+    [ -n "$_ep" ] && warp_endpoint_is_ip "$_ep" && { printf '%s' "$_ep"; return; }
   fi
   for _c in "${WARP_ENDPOINT_CANDIDATES[@]}"; do
     warp_endpoint_reachable "$_c" && { printf '%s' "$_c"; return; }
   done
   printf '%s' "${WARP_ENDPOINT_DEFAULT}"
+}
+
+# 解析最终使用的 endpoint：内存值 > 传入候选 > 候选池，且必须是 IP 字面量
+resolve_warp_endpoint() {
+  local _cand="${1:-}"
+  if [ -n "${WARP_ENDPOINT:-}" ] && warp_endpoint_is_ip "$WARP_ENDPOINT"; then
+    printf '%s' "$WARP_ENDPOINT"
+    return
+  fi
+  if [ -n "$_cand" ] && warp_endpoint_is_ip "$_cand"; then
+    printf '%s' "$_cand"
+    return
+  fi
+  pick_warp_endpoint
 }
 
 # 随机挑一个与 exclude 不同的 Endpoint
@@ -867,7 +892,7 @@ ensure_warp_credentials() {
   if ! $_force_rereg && [ -n "${WARP_SECRET_KEY:-}" ] && [ -n "${WARP_RESERVED:-}" ]; then
     WARP_ADDR_V4=${WARP_ADDR_V4:-$WARP_SHARED_ADDR_V4}
     WARP_ADDR_V6=${WARP_ADDR_V6:-$WARP_SHARED_ADDR_V6}
-    WARP_ENDPOINT=${WARP_ENDPOINT:-$(pick_warp_endpoint)}
+    WARP_ENDPOINT=$(resolve_warp_endpoint)
     WARP_MTU=${WARP_MTU:-$WARP_MTU_DEFAULT}
     return 0
   fi
@@ -886,7 +911,7 @@ ensure_warp_credentials() {
       WARP_ADDR_V4=${_v4:-$WARP_SHARED_ADDR_V4}
       WARP_ADDR_V6=${_v6:-$WARP_SHARED_ADDR_V6}
       WARP_RESERVED="$_rsv"
-      WARP_ENDPOINT=${WARP_ENDPOINT:-${_ep:-$(pick_warp_endpoint)}}
+      WARP_ENDPOINT=$(resolve_warp_endpoint "$_ep")
       WARP_MTU=${WARP_MTU:-${_mtu:-$WARP_MTU_DEFAULT}}
       return 0
     fi
@@ -896,7 +921,7 @@ ensure_warp_credentials() {
       WARP_ADDR_V4=${_v4:-$WARP_SHARED_ADDR_V4}
       WARP_ADDR_V6=${_v6:-$WARP_SHARED_ADDR_V6}
       WARP_RESERVED=${_rsv:-$WARP_SHARED_RESERVED}
-      WARP_ENDPOINT=${WARP_ENDPOINT:-${_ep:-$(pick_warp_endpoint)}}
+      WARP_ENDPOINT=$(resolve_warp_endpoint "$_ep")
       WARP_MTU=${WARP_MTU:-${_mtu:-$WARP_MTU_DEFAULT}}
       return 0
     fi
@@ -918,7 +943,7 @@ ensure_warp_credentials() {
           WARP_ADDR_V4=${_v4:-$WARP_SHARED_ADDR_V4}
           WARP_ADDR_V6=${_v6:-$WARP_SHARED_ADDR_V6}
           WARP_RESERVED="$_rsv"
-          WARP_ENDPOINT=${WARP_ENDPOINT:-${_ep:-$(pick_warp_endpoint)}}
+          WARP_ENDPOINT=$(resolve_warp_endpoint "$_ep")
           WARP_MTU=${WARP_MTU:-${_mtu:-$WARP_MTU_DEFAULT}}
           save_warp_credentials independent 2>/dev/null || true
           return 0
@@ -934,7 +959,7 @@ ensure_warp_credentials() {
     if [ -s "$CUSTOM_FILE" ]; then
       _ep=$(awk -F= '/^warpEndpoint=/{print $2; exit}' "$CUSTOM_FILE" 2>/dev/null)
       _mtu=$(awk -F= '/^warpMtu=/{print $2; exit}' "$CUSTOM_FILE" 2>/dev/null)
-      [ -n "$_ep" ] && WARP_ENDPOINT="$_ep"
+      [ -n "$_ep" ] && warp_endpoint_is_ip "$_ep" && WARP_ENDPOINT="$_ep"
       [ -n "$_mtu" ] && WARP_MTU="$_mtu"
     fi
   fi
@@ -946,7 +971,7 @@ ensure_warp_credentials() {
     hint " Registering independent free WARP account... / 正在注册独立 free WARP 账号... "
   fi
   if register_warp_free; then
-    WARP_ENDPOINT=${WARP_ENDPOINT:-$(pick_warp_endpoint)}
+    WARP_ENDPOINT=$(resolve_warp_endpoint)
     WARP_MTU=${WARP_MTU:-$WARP_MTU_DEFAULT}
     save_warp_credentials independent 2>/dev/null || true
     if [ -n "${L:-}" ]; then
@@ -962,7 +987,7 @@ ensure_warp_credentials() {
   WARP_ADDR_V4="$WARP_SHARED_ADDR_V4"
   WARP_ADDR_V6="$WARP_SHARED_ADDR_V6"
   WARP_RESERVED="$WARP_SHARED_RESERVED"
-  WARP_ENDPOINT=${WARP_ENDPOINT:-$(pick_warp_endpoint)}
+  WARP_ENDPOINT=$(resolve_warp_endpoint)
   WARP_MTU=${WARP_MTU:-$WARP_MTU_DEFAULT}
   save_warp_credentials shared 2>/dev/null || true
   if [ -n "${L:-}" ]; then
@@ -6205,8 +6230,14 @@ if [ -s "$WORK_DIR/outbound.json" ] && [ -x "$WORK_DIR/jq" ]; then
       fi
     fi
   fi
-  # 参数优化：仅当 outbound 仍是域名 endpoint 或 MTU 偏大时重写一次
-  if [ -n "$_CUR_EP" ] && [[ "$_CUR_EP" == *engage.cloudflareclient.com* ]]; then
+  # 参数优化：outbound 仍是域名 endpoint 时换成 IP 候选
+  # （域名在纯 IPv4 主机上会被解析成 AAAA，wireguard 握手发不出去，WARP 节点全挂）
+  if [ -n "$_CUR_EP" ] && ! warp_endpoint_is_ip "$_CUR_EP"; then
+    _NEW_EP=$(pick_random_warp_endpoint)
+    if [ -n "$_NEW_EP" ]; then
+      WARP_ENDPOINT="$_NEW_EP"
+      write_custom 'warpEndpoint' "$_NEW_EP" 2>/dev/null || true
+    fi
     _WARP_NEED_REWRITE=true
   fi
   if [ -n "$_CUR_MTU" ] && [ "$_CUR_MTU" -gt 1200 ] 2>/dev/null; then
@@ -6217,7 +6248,7 @@ if [ -s "$WORK_DIR/outbound.json" ] && [ -x "$WORK_DIR/jq" ]; then
       _NEED_RESTART_XRAY=true
     fi
   fi
-  unset _WARP_NEED_REWRITE _CUR_SK _CUR_EP _CUR_MTU _HAS_CUSTOM_WARP
+  unset _WARP_NEED_REWRITE _CUR_SK _CUR_EP _CUR_MTU _HAS_CUSTOM_WARP _NEW_EP
 fi
 if $_NEED_RELOAD_NGINX; then
   if command -v nginx >/dev/null 2>&1 && [ -s "$WORK_DIR/nginx.conf" ]; then
