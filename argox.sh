@@ -76,8 +76,8 @@ mkdir -p "$TEMP_DIR"
 
 E[0]="Language:\n 1. English (default) \n 2. 简体中文"
 C[0]="${E[0]}"
-E[1]="v2.0.23: Avoid touching systemd unit files when nothing changed (no more endless daemon-reload warnings)"
-C[1]="v2.0.23: unit 文件无变化时不再重写（避免 systemd 一直提示 unit 已变更、需 daemon-reload）"
+E[1]="v2.0.23: 1. Stop rewriting systemd units when nothing changed (no endless daemon-reload warnings); 2. Domain endpoint migration now uses the default anycast IP"
+C[1]="v2.0.23: 1. unit 文件无变化时不再重写（避免 systemd 一直提示需 daemon-reload）；2. 域名 endpoint 迁移改用默认 anycast IP，避免随机换到不回包的端点"
 E[2]="Project to create Argo tunnels and Xray specifically for VPS, detailed:[https://github.com/fscarmen/argox]\n Features:\n\t • Allows the creation of Argo tunnels via Token, Json and ad hoc methods. User can easily obtain the json at https://fscarmen.cloudflare.now.cc .\n\t • Extremely fast installation method, saving users time.\n\t • Support system: Ubuntu, Debian, CentOS, Alpine and Arch Linux 3.\n\t • Support architecture: AMD,ARM and s390x\n"
 C[2]="本项目专为 VPS 添加 Argo 隧道及 Xray,详细说明: [https://github.com/fscarmen/argox]\n 脚本特点:\n\t • 允许通过 Token, Json 及 临时方式来创建 Argo 隧道,用户通过以下网站轻松获取 json: https://fscarmen.cloudflare.now.cc\n\t • 极速安装方式,大大节省用户时间\n\t • 智能判断操作系统: Ubuntu 、Debian 、CentOS 、Alpine 和 Arch Linux,请务必选择 LTS 系统\n\t • 支持硬件结构类型: AMD 和 ARM\n"
 E[3]="Input errors up to 5 times.The script is aborted."
@@ -6238,7 +6238,8 @@ if [ -s "$WORK_DIR/outbound.json" ] && [ -x "$WORK_DIR/jq" ]; then
   # 参数优化：outbound 仍是域名 endpoint 时换成 IP 候选
   # （域名在纯 IPv4 主机上会被解析成 AAAA，wireguard 握手发不出去，WARP 节点全挂）
   if [ -n "$_CUR_EP" ] && ! warp_endpoint_is_ip "$_CUR_EP"; then
-    _NEW_EP=$(pick_random_warp_endpoint)
+    # 用默认 anycast 而不是随机候选：候选池里有握手不回包的地址，随机可能换到坏端点
+    _NEW_EP="$WARP_ENDPOINT_DEFAULT"
     if [ -n "$_NEW_EP" ]; then
       WARP_ENDPOINT="$_NEW_EP"
       write_custom 'warpEndpoint' "$_NEW_EP" 2>/dev/null || true
