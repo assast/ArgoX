@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 
 # 当前脚本版本号
-VERSION='2.0.24 (2026.12.02)'
+VERSION='2.0.25 (2026.12.02)'
 
 # Github 反代加速代理
 GITHUB_PROXY=('https://hub.glowp.xyz/' 'https://proxy.vvvv.ee/')
 
 # 协议列表和对应的节点标签，顺序必须一一对应
-PROTOCOL_LIST=("VLESS + Reality Vision" "Hysteria2" "VLESS + Reality gRPC" "VLESS + WS" "VMess + WS" "Trojan + WS" "Shadowsocks + WS" "VLESS + XHTTP HTTP/1.1 CDN" "VLESS + XHTTP HTTP/3 Direct" "Trojan Direct" "Shadowsocks 2022 Direct")
-NODE_TAG=(     "reality-vision"         "hysteria2" "reality-grpc"         "vless-ws"   "vmess-ws"   "trojan-ws"   "ss-ws"            "xhttp-h1.1-cdn"             "xhttp-h3-direct"             "trojan-direct" "ss2022-direct")
+PROTOCOL_LIST=("VLESS + Reality Vision" "Hysteria2" "VLESS + Reality gRPC" "VLESS + WS" "VMess + WS" "Trojan + WS" "Shadowsocks + WS" "VLESS + XHTTP HTTP/1.1 CDN" "VLESS + XHTTP HTTP/3 Direct" "Trojan Direct" "Shadowsocks 2022 Direct" "SOCKS5 Direct")
+NODE_TAG=(     "reality-vision"         "hysteria2" "reality-grpc"         "vless-ws"   "vmess-ws"   "trojan-ws"   "ss-ws"            "xhttp-h1.1-cdn"             "xhttp-h3-direct"             "trojan-direct" "ss2022-direct"        "socks5-direct")
 
 # 端口范围限制
 MIN_PORT=100
@@ -18,6 +18,8 @@ MAX_HOPPING_PORT=65535
 
 # 各变量默认值
 WS_PATH_DEFAULT='argox'
+# SOCKS5 固定用户名，密码复用 UUID（修改 UUID 时同步更新）
+SOCKS5_USER='argox'
 WORK_DIR='/etc/argox'
 TEMP_DIR='/tmp/argox'
 CUSTOM_FILE="$WORK_DIR/custom"
@@ -76,8 +78,8 @@ mkdir -p "$TEMP_DIR"
 
 E[0]="Language:\n 1. English (default) \n 2. 简体中文"
 C[0]="${E[0]}"
-E[1]="v2.0.24: WARP endpoint picked by capability - official domain when IPv6 is available, IPv4 literal on IPv4-only hosts"
-C[1]="v2.0.24: WARP endpoint 按主机能力选择——有 IPv6 出口用官方域名，纯 IPv4 主机回落 IP"
+E[1]="v2.0.25: Added SOCKS5 Direct - public port with username/password auth, native and WARP exits"
+C[1]="v2.0.25: 新增 SOCKS5 Direct——公网端口 + 账号密码认证，原生与 WARP 双出口"
 E[2]="Project to create Argo tunnels and Xray specifically for VPS, detailed:[https://github.com/fscarmen/argox]\n Features:\n\t • Allows the creation of Argo tunnels via Token, Json and ad hoc methods. User can easily obtain the json at https://fscarmen.cloudflare.now.cc .\n\t • Extremely fast installation method, saving users time.\n\t • Support system: Ubuntu, Debian, CentOS, Alpine and Arch Linux 3.\n\t • Support architecture: AMD,ARM and s390x\n"
 C[2]="本项目专为 VPS 添加 Argo 隧道及 Xray,详细说明: [https://github.com/fscarmen/argox]\n 脚本特点:\n\t • 允许通过 Token, Json 及 临时方式来创建 Argo 隧道,用户通过以下网站轻松获取 json: https://fscarmen.cloudflare.now.cc\n\t • 极速安装方式,大大节省用户时间\n\t • 智能判断操作系统: Ubuntu 、Debian 、CentOS 、Alpine 和 Arch Linux,请务必选择 LTS 系统\n\t • 支持硬件结构类型: AMD 和 ARM\n"
 E[3]="Input errors up to 5 times.The script is aborted."
@@ -2457,6 +2459,7 @@ xray_variable() {
       j) XHTTP_PORT=$(( START_PORT + i )); XHTTP_WARP_PORT=$(( START_PORT + NUM + i )) ;;
       k) TROJAN_PORT=$(( START_PORT + i )); TROJAN_WARP_PORT=$(( START_PORT + NUM + i )) ;;
       l) SS2022_PORT=$(( START_PORT + i )); SS2022_WARP_PORT=$(( START_PORT + NUM + i )) ;;
+      m) SOCKS5_PORT=$(( START_PORT + i )); SOCKS5_WARP_PORT=$(( START_PORT + NUM + i )) ;;
     esac
   done
 
@@ -2681,6 +2684,7 @@ fast_install_variables() {
       j) XHTTP_PORT=$(( START_PORT + i )); XHTTP_WARP_PORT=$(( START_PORT + _FAST_NUM + i )) ;;
       k) TROJAN_PORT=$(( START_PORT + i )); TROJAN_WARP_PORT=$(( START_PORT + _FAST_NUM + i )) ;;
       l) SS2022_PORT=$(( START_PORT + i )); SS2022_WARP_PORT=$(( START_PORT + _FAST_NUM + i )) ;;
+      m) SOCKS5_PORT=$(( START_PORT + i )); SOCKS5_WARP_PORT=$(( START_PORT + _FAST_NUM + i )) ;;
     esac
   done
 
@@ -2869,7 +2873,7 @@ parse_preferred_addr() {
 
 # 从已安装的 inbound.json / protocols 等配置文件中读取各参数，供 export_list / change_protocols 复用
 fetch_nodes_value() {
-  unset SERVER_IP REALITY_PORT REALITY_WARP_PORT REALITY_PUBLIC REALITY_PRIVATE TLS_SERVER SERVER SERVER_PORT SERVER_DISPLAY UUID WS_PATH NODE_NAME SS_WS_METHOD SS_DIRECT_METHOD SS2022_PASSWORD GRPC_PORT GRPC_WARP_PORT HY2_PORT HY2_WARP_PORT VLESS_WS_PORT VLESS_WS_WARP_PORT VMESS_WS_PORT VMESS_WS_WARP_PORT TROJAN_WS_PORT TROJAN_WS_WARP_PORT SS_WS_PORT SS_WS_WARP_PORT VLESS_XHTTP_PORT VLESS_XHTTP_WARP_PORT XHTTP_PORT XHTTP_WARP_PORT TROJAN_PORT TROJAN_WARP_PORT SS2022_PORT SS2022_WARP_PORT SERVER_IP_1 SERVER_IP_2 HY2_UP_NOW HY2_DOWN_NOW
+  unset SERVER_IP REALITY_PORT REALITY_WARP_PORT REALITY_PUBLIC REALITY_PRIVATE TLS_SERVER SERVER SERVER_PORT SERVER_DISPLAY UUID WS_PATH NODE_NAME SS_WS_METHOD SS_DIRECT_METHOD SS2022_PASSWORD GRPC_PORT GRPC_WARP_PORT HY2_PORT HY2_WARP_PORT VLESS_WS_PORT VLESS_WS_WARP_PORT VMESS_WS_PORT VMESS_WS_WARP_PORT TROJAN_WS_PORT TROJAN_WS_WARP_PORT SS_WS_PORT SS_WS_WARP_PORT VLESS_XHTTP_PORT VLESS_XHTTP_WARP_PORT XHTTP_PORT XHTTP_WARP_PORT TROJAN_PORT TROJAN_WARP_PORT SS2022_PORT SS2022_WARP_PORT SOCKS5_PORT SOCKS5_WARP_PORT SERVER_IP_1 SERVER_IP_2 HY2_UP_NOW HY2_DOWN_NOW
 
   [ -s "$CUSTOM_FILE" ] && . "$CUSTOM_FILE"
   SERVER_IP="${serverIp:-}"
@@ -2887,9 +2891,9 @@ fetch_nodes_value() {
   REALITY_PORT=$(echo "$JSON" | $WORK_DIR/jq -r '[.inbounds[] | select(.tag | split(" ")[-1] == "reality-vision") | .port] | .[0] // empty' 2>/dev/null)
   REALITY_WARP_PORT=$(echo "$JSON" | $WORK_DIR/jq -r '[.inbounds[] | select(.tag | split(" ")[-1] == "reality-vision-warp") | .port] | .[0] // empty' 2>/dev/null)
   TLS_SERVER=$(echo "$JSON" | $WORK_DIR/jq -r '.inbounds[] | select(.streamSettings.security=="reality") | .streamSettings.realitySettings.serverNames[0]' 2>/dev/null | head -1)
-  UUID=$(echo "$JSON" | $WORK_DIR/jq -r '.inbounds[0].settings.clients[0].id // .inbounds[0].settings.clients[0].password // .inbounds[0].settings.clients[0].auth // empty')
+  UUID=$(echo "$JSON" | $WORK_DIR/jq -r '.inbounds[0].settings.clients[0].id // .inbounds[0].settings.clients[0].password // .inbounds[0].settings.clients[0].auth // .inbounds[0].settings.accounts[0].pass // empty')
   WS_PATH=$(echo "$JSON" | $WORK_DIR/jq -r '.inbounds[] | select(.streamSettings.network=="ws") | .streamSettings.wsSettings.path' 2>/dev/null | head -1 | sed 's|/||; s|-vl$||; s|-vm$||; s|-tr$||; s|-sh$||; s|-xh$||; s|-warp$||')
-  NODE_NAME=$(echo "$JSON" | $WORK_DIR/jq -r '.inbounds[0].tag // empty' | sed -E 's/ (reality-vision|hysteria2|reality-grpc|vless-ws|vmess-ws|trojan-ws|ss-ws|xhttp-h1\.1-cdn|xhttp-h3-direct|trojan-direct|ss2022-direct)(-warp)?$//')
+  NODE_NAME=$(echo "$JSON" | $WORK_DIR/jq -r '.inbounds[0].tag // empty' | sed -E 's/ (reality-vision|hysteria2|reality-grpc|vless-ws|vmess-ws|trojan-ws|ss-ws|xhttp-h1\.1-cdn|xhttp-h3-direct|trojan-direct|ss2022-direct|socks5-direct)(-warp)?$//')
   SS_WS_METHOD=$(echo "$JSON" | $WORK_DIR/jq -r '.inbounds[] | select((.tag | split(" ")[-1]) | test("^ss-ws(-warp)?$")) | .settings.clients[0].method // empty' 2>/dev/null | head -1)
   SS2022_PASSWORD=$(echo "$JSON" | $WORK_DIR/jq -r '.inbounds[] | select((.tag | split(" ")[-1]) | test("^ss2022-direct(-warp)?$")) | .settings.password // empty' 2>/dev/null | head -1)
   [ -z "$SS2022_PASSWORD" ] && SS2022_PASSWORD=$(echo "$JSON" | $WORK_DIR/jq -r '.inbounds[] | select((.tag | split(" ")[-1]) | test("^ss2022-direct(-warp)?$")) | .settings.clients[0].password // empty' 2>/dev/null | head -1)
@@ -2918,6 +2922,8 @@ fetch_nodes_value() {
   TROJAN_WARP_PORT=$(echo "$JSON" | $WORK_DIR/jq -r '[.inbounds[] | select(.tag | split(" ")[-1] == "trojan-direct-warp") | .port] | .[0] // empty' 2>/dev/null)
   SS2022_PORT=$(echo "$JSON" | $WORK_DIR/jq -r '[.inbounds[] | select(.tag | split(" ")[-1] == "ss2022-direct") | .port] | .[0] // empty' 2>/dev/null)
   SS2022_WARP_PORT=$(echo "$JSON" | $WORK_DIR/jq -r '[.inbounds[] | select(.tag | split(" ")[-1] == "ss2022-direct-warp") | .port] | .[0] // empty' 2>/dev/null)
+  SOCKS5_PORT=$(echo "$JSON" | $WORK_DIR/jq -r '[.inbounds[] | select(.tag | split(" ")[-1] == "socks5-direct") | .port] | .[0] // empty' 2>/dev/null)
+  SOCKS5_WARP_PORT=$(echo "$JSON" | $WORK_DIR/jq -r '[.inbounds[] | select(.tag | split(" ")[-1] == "socks5-direct-warp") | .port] | .[0] // empty' 2>/dev/null)
 
   [ -z "$WS_PATH" ] && WS_PATH="$WS_PATH_DEFAULT"
   [ -z "$NODE_NAME" ] && NODE_NAME="ArgoX"
@@ -3366,6 +3372,7 @@ sync_service_firewall_rules() {
         vless-ws|vmess-ws|trojan-ws|ss-ws|xhttp-h1.1-cdn) [ "$HAS_NGINX" = false ] && append_unique_port EXPOSED_TCP_PORTS "$PORT" ;;
         xhttp-h3-direct) append_unique_port EXPOSED_UDP_PORTS "$PORT" ;;
         ss2022-direct) append_unique_port EXPOSED_TCP_PORTS "$PORT"; append_unique_port EXPOSED_UDP_PORTS "$PORT" ;;
+        socks5-direct) append_unique_port EXPOSED_TCP_PORTS "$PORT"; append_unique_port EXPOSED_UDP_PORTS "$PORT" ;;
         *) append_unique_port EXPOSED_TCP_PORTS "$PORT" ;;
       esac
     done < <($WORK_DIR/jq -r '.inbounds[] | [.tag, .port] | @tsv' "$WORK_DIR/inbound.json" 2>/dev/null)
@@ -3624,7 +3631,7 @@ json_nginx() {
   fi
   [ -z "$WS_PATH" ] && WS_PATH="$WS_PATH_DEFAULT"
   if [ -z "$UUID" ] && [ -s $WORK_DIR/inbound.json ]; then
-    UUID=$(grep -v '^//' $WORK_DIR/inbound.json | $WORK_DIR/jq -r '.inbounds[0].settings.clients[0].id // .inbounds[0].settings.clients[0].password // empty')
+    UUID=$(grep -v '^//' $WORK_DIR/inbound.json | $WORK_DIR/jq -r '.inbounds[0].settings.clients[0].id // .inbounds[0].settings.clients[0].password // .inbounds[0].settings.accounts[0].pass // empty')
   fi
   if [ -z "$NGINX_PORT" ]; then
     if [ -s $WORK_DIR/nginx.conf ]; then
@@ -4601,6 +4608,35 @@ JSONEOF
 JSONEOF
 )
         ;;
+      m)
+        BLOCK=$(cat << JSONEOF
+    {
+      "tag": "${NODE_NAME} ${NODE_TAG[11]}",
+      "protocol": "socks",
+      "port": ${SOCKS5_PORT},
+      "settings": {
+        "auth": "password",
+        "accounts": [
+          {
+            "user": "${SOCKS5_USER}",
+            "pass": "${UUID}"
+          }
+        ],
+        "udp": true
+      },
+      "sniffing": {
+        "enabled": true,
+        "destOverride": [
+          "http",
+          "tls",
+          "quic"
+        ],
+        "metadataOnly": false
+      }
+    }
+JSONEOF
+)
+        ;;
     esac
     if [ -n "$BLOCK" ]; then
       local _BASE_TAG='' _WARP_PORT=''
@@ -4616,6 +4652,7 @@ JSONEOF
         j) _BASE_TAG="${NODE_TAG[8]}"; _WARP_PORT="$XHTTP_WARP_PORT" ;;
         k) _BASE_TAG="${NODE_TAG[9]}"; _WARP_PORT="$TROJAN_WARP_PORT" ;;
         l) _BASE_TAG="${NODE_TAG[10]}"; _WARP_PORT="$SS2022_WARP_PORT" ;;
+        m) _BASE_TAG="${NODE_TAG[11]}"; _WARP_PORT="$SOCKS5_WARP_PORT" ;;
       esac
       append_inbound_pair "$BLOCK" "$_BASE_TAG" "$_WARP_PORT" || {
         # jq 不可用时回退：仅写入普通 inbound
@@ -5033,6 +5070,28 @@ export_list() {
     fi
   fi
 
+  # socks5-direct
+  if grep -q 'socks5-direct' <<< "$PROTOS_NOW"; then
+    local _tag11="${NODE_TAG[11]}"
+    _add \
+      "{name: \"${NODE_NAME} ${_tag11}\", type: socks5, server: ${SERVER_IP}, port: ${SOCKS5_PORT}, username: ${SOCKS5_USER}, password: ${UUID}, udp: true }" \
+      "socks5://${SOCKS5_USER}:${UUID}@${SERVER_IP_1}:${SOCKS5_PORT}#${NODE_NAME// /%20}%20${_tag11}" \
+      "socks://${SOCKS5_USER}:${UUID}@${SERVER_IP_1}:${SOCKS5_PORT}#${NODE_NAME// /%20}%20${_tag11}" \
+      "{ \"type\": \"socks\", \"tag\": \"${NODE_NAME} ${_tag11}\", \"server\": \"${SERVER_IP}\", \"server_port\": ${SOCKS5_PORT}, \"version\": \"5\", \"username\": \"${SOCKS5_USER}\", \"password\": \"${UUID}\" }" \
+      "socks://${SOCKS5_USER}:${UUID}@${SERVER_IP_1}:${SOCKS5_PORT}#${NODE_NAME// /%20}%20${_tag11}" \
+      "${NODE_NAME} ${_tag11}"
+    if [ -n "$SOCKS5_WARP_PORT" ]; then
+      local _tag11w="${_tag11}-warp"
+      _add \
+        "{name: \"${NODE_NAME} ${_tag11w}\", type: socks5, server: ${SERVER_IP}, port: ${SOCKS5_WARP_PORT}, username: ${SOCKS5_USER}, password: ${UUID}, udp: true }" \
+        "socks5://${SOCKS5_USER}:${UUID}@${SERVER_IP_1}:${SOCKS5_WARP_PORT}#${NODE_NAME// /%20}%20${_tag11w}" \
+        "socks://${SOCKS5_USER}:${UUID}@${SERVER_IP_1}:${SOCKS5_WARP_PORT}#${NODE_NAME// /%20}%20${_tag11w}" \
+        "{ \"type\": \"socks\", \"tag\": \"${NODE_NAME} ${_tag11w}\", \"server\": \"${SERVER_IP}\", \"server_port\": ${SOCKS5_WARP_PORT}, \"version\": \"5\", \"username\": \"${SOCKS5_USER}\", \"password\": \"${UUID}\" }" \
+        "socks://${SOCKS5_USER}:${UUID}@${SERVER_IP_1}:${SOCKS5_WARP_PORT}#${NODE_NAME// /%20}%20${_tag11w}" \
+        "${NODE_NAME} ${_tag11w}"
+    fi
+  fi
+
   # 写入订阅文件
   echo -e "$CLASH" > $WORK_DIR/subscribe/proxies
   wget --no-check-certificate -qO- --tries=3 --timeout=2 ${SUBSCRIBE_TEMPLATE}/clash | sed "s#NODE_NAME#${NODE_NAME}#g; s#PROXY_PROVIDERS_URL#http://${ARGO_DOMAIN}/${UUID}/proxies#" > $WORK_DIR/subscribe/clash
@@ -5042,7 +5101,7 @@ export_list() {
 
   # sing-box 订阅：纯 xhttp 场景直接跳过；其余场景仅在确实生成了 sing-box outbound 时才处理
   local SINGBOX_DISPLAY='' SINGBOX_BLOCK='' SINGBOX_LINK_BLOCK=''
-  if ! grep -Eq '^[[:space:]]*(xhttp-h1\.1-cdn|xhttp-h3-direct)[[:space:]]*$' <<< "$PROTOS_NOW" || grep -Eq '(^|[[:space:]])(reality-vision|hysteria2|reality-grpc|vless-ws|vmess-ws|trojan-ws|ss-ws|trojan-direct|ss2022-direct)([[:space:]]|$)' <<< "$PROTOS_NOW"; then
+  if ! grep -Eq '^[[:space:]]*(xhttp-h1\.1-cdn|xhttp-h3-direct)[[:space:]]*$' <<< "$PROTOS_NOW" || grep -Eq '(^|[[:space:]])(reality-vision|hysteria2|reality-grpc|vless-ws|vmess-ws|trojan-ws|ss-ws|trojan-direct|ss2022-direct|socks5-direct)([[:space:]]|$)' <<< "$PROTOS_NOW"; then
     if [ -n "$SINGBOX_OUTBOUNDS" ]; then
     local SING_BOX_JSON=$(wget --no-check-certificate -qO- --tries=3 --timeout=2 ${SUBSCRIBE_TEMPLATE}/sing-box)
     echo "$SING_BOX_JSON" | sed "s#\"<OUTBOUND_REPLACE>\"#${SINGBOX_OUTBOUNDS}#; s#\"<NODE_REPLACE>\"#${SINGBOX_TAGS}#g" | $WORK_DIR/jq > $WORK_DIR/subscribe/sing-box
@@ -5354,6 +5413,7 @@ change_protocols() {
         xhttp-h3-direct) XHTTP_PORT=$_EXIST_PORT; XHTTP_WARP_PORT=${_EXIST_WARP_PORT:-} ;;
         trojan-direct) TROJAN_PORT=$_EXIST_PORT; TROJAN_WARP_PORT=${_EXIST_WARP_PORT:-} ;;
         ss2022-direct) SS2022_PORT=$_EXIST_PORT; SS2022_WARP_PORT=${_EXIST_WARP_PORT:-} ;;
+        socks5-direct) SOCKS5_PORT=$_EXIST_PORT; SOCKS5_WARP_PORT=${_EXIST_WARP_PORT:-} ;;
       esac
     fi
   done
@@ -5396,6 +5456,7 @@ change_protocols() {
         xhttp-h3-direct) XHTTP_PORT=$_NEW_PORT; XHTTP_WARP_PORT=$_NEW_WARP_PORT ;;
         trojan-direct) TROJAN_PORT=$_NEW_PORT; TROJAN_WARP_PORT=$_NEW_WARP_PORT ;;
         ss2022-direct) SS2022_PORT=$_NEW_PORT; SS2022_WARP_PORT=$_NEW_WARP_PORT ;;
+        socks5-direct) SOCKS5_PORT=$_NEW_PORT; SOCKS5_WARP_PORT=$_NEW_WARP_PORT ;;
       esac
     elif [ -z "$_EXIST_WARP_PORT" ]; then
       # 旧版只有普通 inbound：补齐 WARP 端口
@@ -5417,6 +5478,7 @@ change_protocols() {
         xhttp-h3-direct) XHTTP_WARP_PORT=$_NEW_WARP_PORT ;;
         trojan-direct) TROJAN_WARP_PORT=$_NEW_WARP_PORT ;;
         ss2022-direct) SS2022_WARP_PORT=$_NEW_WARP_PORT ;;
+        socks5-direct) SOCKS5_WARP_PORT=$_NEW_WARP_PORT ;;
       esac
     fi
   done
@@ -5518,6 +5580,7 @@ EOF
       xhttp-h3-direct) NEW_BLOCK="{\"tag\":\"${NODE_NAME} ${NODE_TAG[8]}\",\"port\":${XHTTP_PORT},\"protocol\":\"vless\",\"settings\":{\"clients\":[{\"id\":\"${UUID}\"}],\"decryption\":\"none\"},\"streamSettings\":{\"network\":\"xhttp\",\"security\":\"tls\",\"xhttpSettings\":{\"mode\":\"stream-up\",\"extra\":{\"alpn\":[\"h3\"]},\"path\":\"/${WS_PATH}-xh3\"},\"tlsSettings\":{\"serverName\":\"${TLS_SERVER}\",\"alpn\":[\"h3\"],\"certificates\":[{\"certificateFile\":\"${WORK_DIR}/cert/cert.pem\",\"keyFile\":\"${WORK_DIR}/cert/private.key\"}]}},\"sniffing\":{\"enabled\":true,\"destOverride\":[\"http\",\"tls\",\"quic\"]}}"; _WARP_PORT="$XHTTP_WARP_PORT" ;;
       trojan-direct) NEW_BLOCK="{\"port\":${TROJAN_PORT},\"protocol\":\"trojan\",\"tag\":\"${NODE_NAME} ${NODE_TAG[9]}\",\"settings\":{\"clients\":[{\"password\":\"${UUID}\"}]},\"streamSettings\":{\"network\":\"tcp\",\"security\":\"tls\",\"tlsSettings\":{\"serverName\":\"${TLS_SERVER}\",\"certificates\":[{\"certificateFile\":\"${WORK_DIR}/cert/cert.pem\",\"keyFile\":\"${WORK_DIR}/cert/private.key\"}]}},\"sniffing\":{\"enabled\":true,\"destOverride\":[\"http\",\"tls\",\"quic\"],\"metadataOnly\":false}}"; _WARP_PORT="$TROJAN_WARP_PORT" ;;
       ss2022-direct) NEW_BLOCK="{\"port\":${SS2022_PORT},\"protocol\":\"shadowsocks\",\"tag\":\"${NODE_NAME} ${NODE_TAG[10]}\",\"settings\":{\"method\":\"${SS_DIRECT_METHOD}\",\"password\":\"${SS2022_PASSWORD}\",\"network\":\"tcp,udp\"},\"sniffing\":{\"enabled\":true,\"destOverride\":[\"http\",\"tls\",\"quic\"],\"metadataOnly\":false}}"; _WARP_PORT="$SS2022_WARP_PORT" ;;
+      socks5-direct) NEW_BLOCK="{\"port\":${SOCKS5_PORT},\"protocol\":\"socks\",\"tag\":\"${NODE_NAME} ${NODE_TAG[11]}\",\"settings\":{\"auth\":\"password\",\"accounts\":[{\"user\":\"${SOCKS5_USER}\",\"pass\":\"${UUID}\"}],\"udp\":true},\"sniffing\":{\"enabled\":true,\"destOverride\":[\"http\",\"tls\",\"quic\"],\"metadataOnly\":false}}"; _WARP_PORT="$SOCKS5_WARP_PORT" ;;
       reality-vision) NEW_BLOCK="{\"tag\":\"${NODE_NAME} ${NODE_TAG[0]}\",\"protocol\":\"vless\",\"port\":${REALITY_PORT},\"settings\":{\"clients\":[{\"id\":\"${UUID}\",\"flow\":\"xtls-rprx-vision\"}],\"decryption\":\"none\"},\"streamSettings\":{\"network\":\"tcp\",\"security\":\"reality\",\"realitySettings\":{\"show\":false,\"dest\":\"${TLS_SERVER}:443\",\"xver\":0,\"serverNames\":[\"${TLS_SERVER}\"],\"privateKey\":\"${REALITY_PRIVATE}\",\"publicKey\":\"${REALITY_PUBLIC}\",\"shortIds\":[\"\"]}},\"sniffing\":{\"enabled\":true,\"destOverride\":[\"http\",\"tls\"]}}"; _WARP_PORT="$REALITY_WARP_PORT" ;;
       reality-grpc) NEW_BLOCK="{\"port\":${GRPC_PORT},\"protocol\":\"vless\",\"tag\":\"${NODE_NAME} ${NODE_TAG[2]}\",\"settings\":{\"clients\":[{\"id\":\"${UUID}\",\"flow\":\"\"}],\"decryption\":\"none\"},\"streamSettings\":{\"network\":\"grpc\",\"security\":\"reality\",\"realitySettings\":{\"show\":false,\"dest\":\"${TLS_SERVER}:443\",\"xver\":0,\"serverNames\":[\"${TLS_SERVER}\"],\"privateKey\":\"${REALITY_PRIVATE}\",\"publicKey\":\"${REALITY_PUBLIC}\",\"shortIds\":[\"\"]},\"grpcSettings\":{\"serviceName\":\"grpc\",\"multiMode\":true}},\"sniffing\":{\"enabled\":true,\"destOverride\":[\"http\",\"tls\"]}}"; _WARP_PORT="$GRPC_WARP_PORT" ;;
     esac
@@ -5855,7 +5918,8 @@ change_config() {
       if [ -s "$_IB" ] && [ -x "$WORK_DIR/jq" ]; then
         grep -v '^//' "$_IB" \
           | $WORK_DIR/jq --arg old "$OLD" --arg new "$NEW_VAL" \
-              '(.inbounds[].settings.clients[]? | (.id, .password, .auth) | select(. == $old)) = $new' \
+              '((.inbounds[].settings.clients[]? | (.id, .password, .auth) | select(. == $old)) = $new)
+               | ((.inbounds[].settings.accounts[]? | .pass | select(. == $old)) = $new)' \
           > "$_IB_TMP" && mv "$_IB_TMP" "$_IB"
       fi
       # UUID 用于 nginx.conf 的 location 路径，需重新生成 nginx.conf
