@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # 当前脚本版本号
-VERSION='2.0.27 (2026.12.02)'
+VERSION='2.0.28 (2026.12.02)'
 
 # Github 反代加速代理
 GITHUB_PROXY=('https://hub.glowp.xyz/' 'https://proxy.vvvv.ee/')
@@ -45,7 +45,7 @@ WARP_SHARED_RESERVED='78,135,76'
 WARP_SHARED_ADDR_V4='172.16.0.2/32'
 WARP_SHARED_ADDR_V6='2606:4700:110:8a36:df92:102a:9602:fa18/128'
 WARP_MTU_DEFAULT=1200
-WARP_KEEPALIVE_DEFAULT=30
+WARP_KEEPALIVE_DEFAULT=25
 WARP_ENDPOINT_DEFAULT='162.159.192.1:2408'
 # 重新注册时最多尝试轮数（每轮：新账号 + 不同 Endpoint），尽量拿到不同出口 IP
 WARP_REREG_TRIES_DEFAULT=3
@@ -84,8 +84,8 @@ mkdir -p "$TEMP_DIR"
 
 E[0]="Language:\n 1. English (default) \n 2. 简体中文"
 C[0]="${E[0]}"
-E[1]="v2.0.27: Protocol menu trimmed to VLESS + WS and SOCKS5 Direct; other protocols stay implemented but hidden (SELECTABLE_PROTOCOLS)"
-C[1]="v2.0.27: 协议菜单精简为只剩 VLESS + WS 与 SOCKS5 Direct，其余协议保留实现但隐藏（SELECTABLE_PROTOCOLS 可调整）"
+E[1]="v2.0.28: WARP keepalive lowered from 30s to 25s so NAT/edge mappings stay warm longer"
+C[1]="v2.0.28: WARP 保活间隔 30s 调整为 25s，让 NAT/边缘映射更不容易被判空闲"
 E[2]="Project to create Argo tunnels and Xray specifically for VPS, detailed:[https://github.com/fscarmen/argox]\n Features:\n\t • Allows the creation of Argo tunnels via Token, Json and ad hoc methods. User can easily obtain the json at https://fscarmen.cloudflare.now.cc .\n\t • Extremely fast installation method, saving users time.\n\t • Support system: Ubuntu, Debian, CentOS, Alpine and Arch Linux 3.\n\t • Support architecture: AMD,ARM and s390x\n"
 C[2]="本项目专为 VPS 添加 Argo 隧道及 Xray,详细说明: [https://github.com/fscarmen/argox]\n 脚本特点:\n\t • 允许通过 Token, Json 及 临时方式来创建 Argo 隧道,用户通过以下网站轻松获取 json: https://fscarmen.cloudflare.now.cc\n\t • 极速安装方式,大大节省用户时间\n\t • 智能判断操作系统: Ubuntu 、Debian 、CentOS 、Alpine 和 Arch Linux,请务必选择 LTS 系统\n\t • 支持硬件结构类型: AMD 和 ARM\n"
 E[3]="Input errors up to 5 times.The script is aborted."
@@ -6460,7 +6460,7 @@ if [ -s "$WORK_DIR/outbound.json" ] && [ -x "$WORK_DIR/jq" ]; then
           .settings.domainStrategy = (.settings.domainStrategy // "ForceIPv4")
           | .settings.noKernelTun = true
           | .settings.mtu = (.settings.mtu // 1200)
-          | .settings.peers |= map(.keepAlive = (.keepAlive // 30))
+          | .settings.peers |= map(.keepAlive = (.keepAlive // 25))
         elif (.tag == "warp-IPv4" or .tag == "warp-IPv6") then
           del(.proxySettings)
           | .streamSettings.sockopt.dialerProxy = "wireguard"

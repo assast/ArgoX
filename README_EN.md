@@ -21,6 +21,8 @@
 * * *
 
 ## Update Information
+2026.12.02 v2.0.28 WARP keepalive lowered from 30s to 25s (`WARP_KEEPALIVE`, default updated) to keep NAT / Cloudflare edge mappings warm and reduce silent WARP tunnel stalls; keepalive is mitigation only — a stalled tunnel still needs an Xray restart
+
 2026.12.02 v2.0.27 Protocol menu trimmed: interactive install and `argox -r` only list **VLESS + WS** and **SOCKS5 Direct**; the other protocols remain implemented but hidden (`SELECTABLE_PROTOCOLS='em'` in `argox.sh`, leave empty to restore all), and can still be requested by letter in `config.conf`
 
 2026.07.26 v2.0.20 One-click local socks probe for direct/WARP exit (menu item 10 / `argox -s`; optional right after IP preference change)

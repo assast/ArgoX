@@ -20,6 +20,8 @@
 
 * * *
 ## 更新信息
+2026.12.02 v2.0.28 WARP 保活间隔由 30s 调整为 25s（`WARP_KEEPALIVE`，默认值同步调整），降低 NAT / Cloudflare 边缘映射被判空闲、进而导致 WARP 隧道静默失效的概率；保活只能缓解，真出现“节点能连但流量不通”仍需重启 Xray
+
 2026.12.02 v2.0.27 协议菜单精简：交互式安装与 `argox -r` 只显示 **VLESS + WS**、**SOCKS5 Direct** 两种协议，其余协议保留完整实现但不再出现在选择列表（`argox.sh` 中 `SELECTABLE_PROTOCOLS='em'`，置空可恢复全部）；隐藏协议仍可在 `config.conf` 里按字母直接指定
 
 2026.12.02 v2.0.26 端口分段：VLESS + WS / VMess + WS / Trojan + WS / Shadowsocks + WS / VLESS + XHTTP CDN 只监听 `127.0.0.1`，本地端口改为自动分配（默认从 20000 起），不再占用起始端口段；起始端口只分给直连协议，因此「VLESS + WS + SOCKS5」组合下 SOCKS5 直接使用默认 55023。`argox -d` 改起始端口时只平移直连端口，内部端口与新范围冲突时会自动迁移
