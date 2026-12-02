@@ -20,6 +20,8 @@
 
 * * *
 ## 更新信息
+2026.12.02 v2.0.29 服务守护支持 Alpine：没有 systemd 时改用 OpenRC 常驻服务（`/etc/init.d/argox-watchdog` + 循环检查脚本），检查间隔同样可选 1/5/10/30/60 分钟，菜单第 16 项在 Alpine 上也会显示；非 systemd 也非 OpenRC 的环境仍会提示不支持
+
 2026.12.02 v2.0.28 WARP 保活间隔由 30s 调整为 25s（`WARP_KEEPALIVE`，默认值同步调整），降低 NAT / Cloudflare 边缘映射被判空闲、进而导致 WARP 隧道静默失效的概率；保活只能缓解，真出现“节点能连但流量不通”仍需重启 Xray
 
 2026.12.02 v2.0.27 协议菜单精简：交互式安装与 `argox -r` 只显示 **VLESS + WS**、**SOCKS5 Direct** 两种协议，其余协议保留完整实现但不再出现在选择列表（`argox.sh` 中 `SELECTABLE_PROTOCOLS='em'`，置空可恢复全部）；隐藏协议仍可在 `config.conf` 里按字母直接指定

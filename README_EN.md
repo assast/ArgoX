@@ -21,6 +21,8 @@
 * * *
 
 ## Update Information
+2026.12.02 v2.0.29 Service watchdog now supports Alpine: without systemd it uses an OpenRC service (`/etc/init.d/argox-watchdog` plus a looped check script) with the same 1/5/10/30/60-minute intervals, and menu item 16 is shown there as well; systems with neither systemd nor OpenRC still report unsupported
+
 2026.12.02 v2.0.28 WARP keepalive lowered from 30s to 25s (`WARP_KEEPALIVE`, default updated) to keep NAT / Cloudflare edge mappings warm and reduce silent WARP tunnel stalls; keepalive is mitigation only — a stalled tunnel still needs an Xray restart
 
 2026.12.02 v2.0.27 Protocol menu trimmed: interactive install and `argox -r` only list **VLESS + WS** and **SOCKS5 Direct**; the other protocols remain implemented but hidden (`SELECTABLE_PROTOCOLS='em'` in `argox.sh`, leave empty to restore all), and can still be requested by letter in `config.conf`

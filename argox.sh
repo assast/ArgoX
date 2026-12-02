@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # 当前脚本版本号
-VERSION='2.0.28 (2026.12.02)'
+VERSION='2.0.29 (2026.12.02)'
 
 # Github 反代加速代理
 GITHUB_PROXY=('https://hub.glowp.xyz/' 'https://proxy.vvvv.ee/')
@@ -84,8 +84,8 @@ mkdir -p "$TEMP_DIR"
 
 E[0]="Language:\n 1. English (default) \n 2. 简体中文"
 C[0]="${E[0]}"
-E[1]="v2.0.28: WARP keepalive lowered from 30s to 25s so NAT/edge mappings stay warm longer"
-C[1]="v2.0.28: WARP 保活间隔 30s 调整为 25s，让 NAT/边缘映射更不容易被判空闲"
+E[1]="v2.0.29: Service watchdog now supports Alpine/OpenRC (init service + interval check); menu item 16 shows up there too"
+C[1]="v2.0.29: 服务守护支持 Alpine/OpenRC（OpenRC 常驻服务 + 定时检查），Alpine 菜单也会显示第 16 项"
 E[2]="Project to create Argo tunnels and Xray specifically for VPS, detailed:[https://github.com/fscarmen/argox]\n Features:\n\t • Allows the creation of Argo tunnels via Token, Json and ad hoc methods. User can easily obtain the json at https://fscarmen.cloudflare.now.cc .\n\t • Extremely fast installation method, saving users time.\n\t • Support system: Ubuntu, Debian, CentOS, Alpine and Arch Linux 3.\n\t • Support architecture: AMD,ARM and s390x\n"
 C[2]="本项目专为 VPS 添加 Argo 隧道及 Xray,详细说明: [https://github.com/fscarmen/argox]\n 脚本特点:\n\t • 允许通过 Token, Json 及 临时方式来创建 Argo 隧道,用户通过以下网站轻松获取 json: https://fscarmen.cloudflare.now.cc\n\t • 极速安装方式,大大节省用户时间\n\t • 智能判断操作系统: Ubuntu 、Debian 、CentOS 、Alpine 和 Arch Linux,请务必选择 LTS 系统\n\t • 支持硬件结构类型: AMD 和 ARM\n"
 E[3]="Input errors up to 5 times.The script is aborted."
@@ -462,8 +462,8 @@ E[188]="Watchdog enabled: checks every \${_wd_min} minute(s)."
 C[188]="已启用服务守护：每 \${_wd_min} 分钟检查一次。"
 E[189]="Watchdog disabled."
 C[189]="已关闭服务守护。"
-E[190]="Watchdog relies on systemd and is not supported on this system."
-C[190]="服务守护依赖 systemd，当前系统不支持。"
+E[190]="Watchdog needs systemd, or OpenRC on Alpine; neither is available on this system."
+C[190]="服务守护需要 systemd（Alpine 用 OpenRC），当前系统两者都不可用。"
 E[191]=" 1. Disable\n 2. Change interval\n 0. Back"
 C[191]=" 1. 关闭\n 2. 修改检查间隔\n 0. 返回"
 E[192]="Choose:"
@@ -2100,16 +2100,24 @@ cmd_systemctl() {
   fi
 }
 
-# 服务守护：systemd timer 定时检查 argo/xray，已启用但没在跑就拉起
-# 只在 unit 仍是 enabled 时动作，尊重 argox -a / 菜单里的主动停用
+# 服务守护：systemd 用 timer，Alpine 用 OpenRC 常驻服务，定时检查 argo/xray，已启用但没在跑就拉起
+# 只在服务仍是启用状态时动作，尊重 argox -a / 菜单里的主动停用
 WATCHDOG_SCRIPT="$WORK_DIR/watchdog.sh"
 WATCHDOG_SERVICE='/etc/systemd/system/argox-watchdog.service'
 WATCHDOG_TIMER='/etc/systemd/system/argox-watchdog.timer'
+WATCHDOG_OPENRC='/etc/init.d/argox-watchdog'
 WATCHDOG_INTERVALS=(1 5 10 30 60)
 
 # 输出当前检查间隔（分钟），未启用输出 0
 watchdog_status() {
   local _min=''
+  if [ "$SYSTEM" = 'Alpine' ]; then
+    [ -s "$WATCHDOG_OPENRC" ] && [ -s "$WATCHDOG_SCRIPT" ] || { printf '0'; return; }
+    rc-update show default 2>/dev/null | grep -qw 'argox-watchdog' || { printf '0'; return; }
+    _min=$(awk -F'=' '/^INTERVAL=/{print int($2 / 60); exit}' "$WATCHDOG_SCRIPT" 2>/dev/null)
+    printf '%s' "${_min:-1}"
+    return
+  fi
   command -v systemctl >/dev/null 2>&1 || { printf '0'; return; }
   [ -s "$WATCHDOG_TIMER" ] || { printf '0'; return; }
   systemctl is-enabled --quiet argox-watchdog.timer 2>/dev/null || { printf '0'; return; }
@@ -2119,6 +2127,36 @@ watchdog_status() {
 
 watchdog_install() {
   local _min="${1:-1}"
+  if [ "$SYSTEM" = 'Alpine' ]; then
+    local _secs=$(( _min * 60 ))
+    cat > "$WATCHDOG_SCRIPT" << 'EOF'
+#!/bin/sh
+# ArgoX 服务守护（OpenRC）：服务仍加入 default 运行级（未被 argox -a 主动停用）却没在跑时拉起
+INTERVAL=__INTERVAL__
+while :; do
+  sleep "$INTERVAL"
+  for app in argo xray; do
+    [ -x "/etc/init.d/$app" ] || continue
+    rc-update show default 2>/dev/null | grep -qw "$app" || continue
+    rc-service "$app" status >/dev/null 2>&1 && continue
+    rc-service "$app" start >/dev/null 2>&1
+  done
+done
+EOF
+    sed -i "s/__INTERVAL__/${_secs}/" "$WATCHDOG_SCRIPT"
+    cat > "$WATCHDOG_OPENRC" << EOF
+#!/sbin/openrc-run
+description="ArgoX service watchdog"
+command="$WATCHDOG_SCRIPT"
+command_background="true"
+pidfile="/run/argox-watchdog.pid"
+EOF
+    chmod +x "$WATCHDOG_SCRIPT" "$WATCHDOG_OPENRC"
+    rc-update add argox-watchdog default >/dev/null 2>&1
+    rc-service argox-watchdog stop >/dev/null 2>&1 || true
+    rc-service argox-watchdog start >/dev/null 2>&1
+    return 0
+  fi
   cat > "$WATCHDOG_SCRIPT" << 'EOF'
 #!/bin/sh
 # ArgoX 服务守护：服务已启用（未被 argox -a 主动停用）却没在跑时拉起
@@ -2160,6 +2198,12 @@ EOF
 }
 
 watchdog_remove() {
+  if [ "$SYSTEM" = 'Alpine' ]; then
+    rc-service argox-watchdog stop >/dev/null 2>&1
+    rc-update del argox-watchdog default >/dev/null 2>&1
+    rm -f "$WATCHDOG_OPENRC" "$WATCHDOG_SCRIPT" /run/argox-watchdog.pid
+    return 0
+  fi
   if command -v systemctl >/dev/null 2>&1; then
     systemctl disable --now argox-watchdog.timer >/dev/null 2>&1
     systemctl stop argox-watchdog.service >/dev/null 2>&1
@@ -2174,7 +2218,9 @@ watchdog_remove() {
 # 菜单开关：启用/关闭服务守护，或修改检查间隔
 change_watchdog() {
   check_install
-  command -v systemctl >/dev/null 2>&1 || error " $(text 190) "
+  if [ "$SYSTEM" != 'Alpine' ] && ! command -v systemctl >/dev/null 2>&1; then
+    error " $(text 190) "
+  fi
 
   local _wd_min _choice _idx
   _wd_min=$(watchdog_status)
@@ -6252,7 +6298,7 @@ menu_setting() {
     OPTION[13]="13.  $(text 33)"
     OPTION[14]="14.  $(text 51)"
     OPTION[15]="15.  $(text 57)"
-    if command -v systemctl >/dev/null 2>&1; then
+    if [ "$SYSTEM" = 'Alpine' ] || command -v systemctl >/dev/null 2>&1; then
       local _WD_NOW=$(watchdog_status)
       [ "$_WD_NOW" = '0' ] && OPTION[16]="16.  $(text 182)" || OPTION[16]="16.  $(text 182) [${_WD_NOW} min]"
     fi
