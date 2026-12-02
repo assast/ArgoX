@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # 当前脚本版本号
-VERSION='2.0.22 (2026.12.02)'
+VERSION='2.0.23 (2026.12.02)'
 
 # Github 反代加速代理
 GITHUB_PROXY=('https://hub.glowp.xyz/' 'https://proxy.vvvv.ee/')
@@ -76,8 +76,8 @@ mkdir -p "$TEMP_DIR"
 
 E[0]="Language:\n 1. English (default) \n 2. 简体中文"
 C[0]="${E[0]}"
-E[1]="v2.0.22: WARP endpoint forced to IPv4/IPv6 literal (domain form resolves to AAAA and breaks WARP on IPv4-only hosts)"
-C[1]="v2.0.22: WARP Endpoint 强制使用 IP 字面量（域名形式在纯 IPv4 主机会解析成 AAAA，WARP 节点全挂）"
+E[1]="v2.0.23: Avoid touching systemd unit files when nothing changed (no more endless daemon-reload warnings)"
+C[1]="v2.0.23: unit 文件无变化时不再重写（避免 systemd 一直提示 unit 已变更、需 daemon-reload）"
 E[2]="Project to create Argo tunnels and Xray specifically for VPS, detailed:[https://github.com/fscarmen/argox]\n Features:\n\t • Allows the creation of Argo tunnels via Token, Json and ad hoc methods. User can easily obtain the json at https://fscarmen.cloudflare.now.cc .\n\t • Extremely fast installation method, saving users time.\n\t • Support system: Ubuntu, Debian, CentOS, Alpine and Arch Linux 3.\n\t • Support architecture: AMD,ARM and s390x\n"
 C[2]="本项目专为 VPS 添加 Argo 隧道及 Xray,详细说明: [https://github.com/fscarmen/argox]\n 脚本特点:\n\t • 允许通过 Token, Json 及 临时方式来创建 Argo 隧道,用户通过以下网站轻松获取 json: https://fscarmen.cloudflare.now.cc\n\t • 极速安装方式,大大节省用户时间\n\t • 智能判断操作系统: Ubuntu 、Debian 、CentOS 、Alpine 和 Arch Linux,请务必选择 LTS 系统\n\t • 支持硬件结构类型: AMD 和 ARM\n"
 E[3]="Input errors up to 5 times.The script is aborted."
@@ -6104,16 +6104,19 @@ fi
 # 关键点: StartLimitIntervalSec= / StartLimitBurst= 属于 [Unit] 段，写在 [Service] 里
 #         在部分 systemd 版本会被忽略，云隧断线/崩溃重启几次后就会进入 failed 且不再拉起
 harden_systemd_unit() {
-  local _unit="$1" _restart_sec="${2:-3s}" _bak
+  local _unit="$1" _restart_sec="${2:-3s}" _tmp
   [ -s "$_unit" ] || return 1
   grep -q '^\[Unit\]' "$_unit" || return 1
-  _bak=$(mktemp 2>/dev/null) || return 1
-  cp -f "$_unit" "$_bak" 2>/dev/null || { rm -f "$_bak"; return 1; }
+  _tmp=$(mktemp 2>/dev/null) || return 1
+  cp -f "$_unit" "$_tmp" 2>/dev/null || { rm -f "$_tmp"; return 1; }
+
+  # 所有改写都在副本上做，内容没变就不碰原文件
+  # （否则 sed -i 会刷新 mtime，systemd 会一直提示 unit 已变更、需 daemon-reload）
 
   # Restart 策略: 一律 always + 固定间隔
-  sed -i -E 's/^Restart=(no|on-failure|on-abnormal|on-abort)$/Restart=always/' "$_unit"
-  grep -qE '^Restart=' "$_unit" || sed -i '/^\[Service\]/a Restart=always' "$_unit"
-  grep -qE '^RestartSec=' "$_unit" || sed -i "/^Restart=always/a RestartSec=${_restart_sec}" "$_unit"
+  sed -i -E 's/^Restart=(no|on-failure|on-abnormal|on-abort)$/Restart=always/' "$_tmp"
+  grep -qE '^Restart=' "$_tmp" || sed -i '/^\[Service\]/a Restart=always' "$_tmp"
+  grep -qE '^RestartSec=' "$_tmp" || sed -i "/^Restart=always/a RestartSec=${_restart_sec}" "$_tmp"
 
   # 启动限速: 清掉所有段里的旧写法，统一在 [Unit] 段末尾声明为不限制
   # （StartLimit* 属于 [Unit] 段，写在 [Service] 里部分 systemd 版本会忽略）
@@ -6136,22 +6139,24 @@ harden_systemd_unit() {
       if (_in_unit && !_done) { print "StartLimitIntervalSec=0"; print "StartLimitBurst=0" }
       for (_i = 0; _i < _blank; _i++) print ""
     }
-  ' "$_unit" > "${_unit}.harden" && [ -s "${_unit}.harden" ]; then
-    mv -f "${_unit}.harden" "$_unit"
+  ' "$_tmp" > "${_tmp}.h" && [ -s "${_tmp}.h" ]; then
+    mv -f "${_tmp}.h" "$_tmp"
   else
-    rm -f "${_unit}.harden"
+    rm -f "${_tmp}.h"
   fi
 
   # 网络就绪依赖
-  grep -qE '^After=network-online\.target' "$_unit" || sed -i 's/^After=network\.target/After=network-online.target/' "$_unit"
-  grep -qE '^After=network-online\.target' "$_unit" || sed -i '/^\[Unit\]/a After=network-online.target' "$_unit"
-  grep -qE '^Wants=network-online\.target' "$_unit" || sed -i '/^After=network-online\.target/a Wants=network-online.target' "$_unit"
+  grep -qE '^After=network-online\.target' "$_tmp" || sed -i 's/^After=network\.target/After=network-online.target/' "$_tmp"
+  grep -qE '^After=network-online\.target' "$_tmp" || sed -i '/^\[Unit\]/a After=network-online.target' "$_tmp"
+  grep -qE '^Wants=network-online\.target' "$_tmp" || sed -i '/^After=network-online\.target/a Wants=network-online.target' "$_tmp"
 
-  if cmp -s "$_unit" "$_bak"; then
-    rm -f "$_bak"
+  if cmp -s "$_unit" "$_tmp"; then
+    rm -f "$_tmp"
     return 1
   fi
-  rm -f "$_bak"
+  # 用 cat 覆盖写回，保留原文件 inode / 权限 / SELinux 上下文
+  cat "$_tmp" > "$_unit"
+  rm -f "$_tmp"
   return 0
 }
 

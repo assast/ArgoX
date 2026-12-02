@@ -20,6 +20,8 @@
 
 * * *
 ## 更新信息
+2026.12.02 v2.0.23 修复 unit 加固逻辑的副作用：无变化时不再重写 `/etc/systemd/system/{argo,xray}.service`，避免每次运行 `argox` 都刷新 mtime、让 systemd 一直提示 “unit file changed on disk, run daemon-reload”
+
 2026.12.02 v2.0.22 修复纯 IPv4 主机上 WARP 节点全部不可用：`warpEndpoint` 强制使用 IP 字面量。原因是从候选池兜底选到了 `engage.cloudflareclient.com:2408`，Xray 会把它解析成 AAAA（IPv6），机器没有 IPv6 路由时 wireguard 握手包直接发不出去（`sendto: network is unreachable`），表现为直连节点正常、WARP 节点全挂；已装环境运行任意 `argox` 命令会自动把域名 endpoint 换成 IP 并重写 outbound
 
 2026.12.02 v2.0.21 1. 修复 Argo/Xray 崩溃几次后不再自动拉起：`StartLimitIntervalSec` / `StartLimitBurst` 归位到 `[Unit]` 段（写在 `[Service]` 里部分 systemd 版本会忽略，触发默认启动限速后服务进入 `failed` 且不再重启），已装环境运行任意 `argox` 命令自动迁移；2. 更换隧道/协议/升级二进制时改为只 `stop` 不 `disable`，避免中途 Ctrl+C 或报错退出后服务停留在停用状态，重启机器也不自启；3. 新增菜单第 16 项「服务守护 (watchdog)」，用 systemd timer 定时检查 argo/xray，可选 1 / 5 / 10 / 30 / 60 分钟检查间隔，只拉起"已启用但没在跑"的服务（尊重 `argox -a` 的主动停用），卸载时自动移除
