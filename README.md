@@ -176,7 +176,7 @@ bash <(wget -qO- https://raw.githubusercontent.com/assast/argox/main/argox.sh)
   | -w / -W | 重新注册 WARP 账号（重；多轮重注册+轮换 Endpoint，尽量换出口） |
   | -u / -U | 卸载 |
   | -v / -V | 同步最新版本 |
-  | -b / -B | 升级内核 / BBR / DD |
+  | -b / -B | BBR 加速（内置，无需换内核）/ 内核升级 / DD |
   | -a / -A | 开启 / 关闭 Argo |
   | -x / -X | 开启 / 关闭 Xray |
   | -f / -F | 非交互安装，后接参数文件路径 |

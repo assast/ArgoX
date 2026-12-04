@@ -165,7 +165,7 @@ bash <(wget -qO- https://raw.githubusercontent.com/assast/argox/main/argox.sh)
   | -w / -W | Re-register WARP account (heavy; multi-try re-register + rotate endpoint) |
   | -u / -U | Uninstall |
   | -v / -V | Sync to latest version |
-  | -b / -B | Upgrade kernel / BBR / DD |
+  | -b / -B | BBR acceleration (built-in, no kernel upgrade) / kernel upgrade / DD |
   | -a / -A | Enable / Disable Argo |
   | -x / -X | Enable / Disable Xray |
   | -f / -F | Non-interactive install, followed by parameter file path |

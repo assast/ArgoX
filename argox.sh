@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # 当前脚本版本号
-VERSION='2.0.29 (2026.12.02)'
+VERSION='2.0.30 (2026.12.04)'
 
 # Github 反代加速代理
 GITHUB_PROXY=('https://hub.glowp.xyz/' 'https://proxy.vvvv.ee/')
@@ -84,8 +84,8 @@ mkdir -p "$TEMP_DIR"
 
 E[0]="Language:\n 1. English (default) \n 2. 简体中文"
 C[0]="${E[0]}"
-E[1]="v2.0.29: Service watchdog now supports Alpine/OpenRC (init service + interval check); menu item 16 shows up there too"
-C[1]="v2.0.29: 服务守护支持 Alpine/OpenRC（OpenRC 常驻服务 + 定时检查），Alpine 菜单也会显示第 16 项"
+E[1]="v2.0.30: IP detection falls back to multiple public APIs when the default one fails; built-in BBR manager (no kernel upgrade needed) and BBR status shown in the menu"
+C[1]="v2.0.30: IP 识别增加多接口兜底（默认接口故障时自动切换）；内置 BBR 管理（无需升级内核），菜单直接显示 BBR 状态"
 E[2]="Project to create Argo tunnels and Xray specifically for VPS, detailed:[https://github.com/fscarmen/argox]\n Features:\n\t • Allows the creation of Argo tunnels via Token, Json and ad hoc methods. User can easily obtain the json at https://fscarmen.cloudflare.now.cc .\n\t • Extremely fast installation method, saving users time.\n\t • Support system: Ubuntu, Debian, CentOS, Alpine and Arch Linux 3.\n\t • Support architecture: AMD,ARM and s390x\n"
 C[2]="本项目专为 VPS 添加 Argo 隧道及 Xray,详细说明: [https://github.com/fscarmen/argox]\n 脚本特点:\n\t • 允许通过 Token, Json 及 临时方式来创建 Argo 隧道,用户通过以下网站轻松获取 json: https://fscarmen.cloudflare.now.cc\n\t • 极速安装方式,大大节省用户时间\n\t • 智能判断操作系统: Ubuntu 、Debian 、CentOS 、Alpine 和 Arch Linux,请务必选择 LTS 系统\n\t • 支持硬件结构类型: AMD 和 ARM\n"
 E[3]="Input errors up to 5 times.The script is aborted."
@@ -146,8 +146,8 @@ E[30]="Change the Argo tunnel (argox -t)"
 C[30]="更换 Argo 隧道 (argox -t)"
 E[31]="Sync Argo and Xray to the latest version (argox -v)"
 C[31]="同步 Argo 和 Xray 至最新版本 (argox -v)"
-E[32]="Upgrade kernel, turn on BBR, change Linux system (argox -b)"
-C[32]="升级内核、安装BBR、DD脚本 (argox -b)"
+E[32]="BBR acceleration / kernel upgrade / DD system (argox -b)"
+C[32]="BBR 加速、内核升级、DD 脚本 (argox -b)"
 E[33]="Uninstall (argox -u)"
 C[33]="卸载 (argox -u)"
 E[34]="Install ArgoX script (argo + xray)"
@@ -478,6 +478,32 @@ E[196]="WS/XHTTP protocols only listen on 127.0.0.1 and are proxied by Nginx; th
 C[196]="WS/XHTTP 协议仅监听 127.0.0.1，由 Nginx 反代，本地端口自动分配，不占用直连端口段"
 E[197]="No direct-connect ports to expose (only WS/XHTTP local ports), nothing to change."
 C[197]="当前没有需要对外暴露的直连端口（仅 WS/XHTTP 本地端口），无需修改"
+E[198]="BBR acceleration (built-in, no kernel upgrade needed)"
+C[198]="BBR 加速（内置实现，无需升级内核）"
+E[199]="Kernel: \${_bbr_kern}  |  Congestion control: \${BBR_CC}  |  Queue discipline: \${BBR_QDISC}  |  \${_bbr_state}"
+C[199]="内核: \${_bbr_kern}  |  拥塞控制: \${BBR_CC}  |  队列算法: \${BBR_QDISC}  |  \${_bbr_state}"
+E[200]="BBR is already enabled, nothing to do."
+C[200]="BBR 已经是开启状态，无需操作"
+E[201]="The current kernel does not provide the bbr algorithm. Use option 3 to install a kernel with BBR."
+C[201]="当前内核不提供 bbr 拥塞控制算法，可选 3 进入原脚本安装带 BBR 的内核"
+E[202]="BBR enabled: bbr + fq (persisted in \${BBR_CONF_FILE})"
+C[202]="BBR 已开启: bbr + fq（已写入 \${BBR_CONF_FILE} 持久化）"
+E[203]="BBR enable failed. Check the sysctl output above."
+C[203]="BBR 开启失败，请检查上面的 sysctl 输出"
+E[204]="BBR disabled: cubic + fq_codel"
+C[204]="BBR 已关闭: cubic + fq_codel"
+E[205]="Enable BBR + FQ (recommended)"
+C[205]="开启 BBR + FQ 加速（推荐）"
+E[206]="Disable BBR (restore cubic + fq_codel)"
+C[206]="关闭 BBR（恢复 cubic + fq_codel）"
+E[207]="Legacy script: upgrade kernel / BBRplus / Lotserver / DD system"
+C[207]="原脚本: 升级内核 / BBRplus / 锐速 / DD 系统"
+E[208]="enabled"
+C[208]="已开启"
+E[209]="not enabled"
+C[209]="未开启"
+E[210]="Press Enter to continue..."
+C[210]="按回车继续..."
 
 # 自定义字体彩色，read 函数
 warning() { echo -e "\033[31m\033[01m$*\033[0m"; }         # 红色
@@ -2313,6 +2339,41 @@ check_system_info() {
   fi
 }
 
+# 纯文本 IP 接口兜底，依次尝试直到拿到合法 IP
+# $1=4|6，成功时输出 IP 并返回 0
+_wan_ip_plain() {
+  local _fam="$1" _ip _url
+  local -a _urls=()
+  if [ "$_fam" = '4' ]; then
+    _urls=(
+      'https://api.ipify.org'
+      'https://ipv4.icanhazip.com'
+      'https://ifconfig.me/ip'
+      'https://ipinfo.io/ip'
+      'https://ip.sb'
+    )
+  else
+    _urls=(
+      'https://api6.ipify.org'
+      'https://ipv6.icanhazip.com'
+      'https://ifconfig.co/ip'
+    )
+  fi
+  for _url in "${_urls[@]}"; do
+    if command -v curl >/dev/null 2>&1; then
+      _ip=$(curl -"${_fam}" -sS --max-time 6 "$_url" 2>/dev/null | tr -d '[:space:]')
+    else
+      _ip=$(wget -"${_fam}" -qO- --no-check-certificate --tries=1 --timeout=6 "$_url" 2>/dev/null | tr -d '[:space:]')
+    fi
+    if [ "$_fam" = '4' ]; then
+      [[ "$_ip" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] && { printf '%s' "$_ip"; return 0; }
+    else
+      [[ "$_ip" == *:* ]] && [[ "$_ip" =~ ^[0-9a-fA-F:]+$ ]] && { printf '%s' "$_ip"; return 0; }
+    fi
+  done
+  return 1
+}
+
 # 检测 IPv4 IPv6 信息
 check_system_ip() {
   [ "$L" = 'C' ] && local IS_CHINESE='?lang=zh-CN'
@@ -2326,14 +2387,31 @@ check_system_ip() {
     [ -n "$DEFAULT_LOCAL_IP6" ] && local BIND_ADDRESS6="--bind-address=$DEFAULT_LOCAL_IP6"
   fi
 
+  # 主接口 ip.cloudflare.now.cc 偶发故障（例如返回 530 / error code 1033），
+  # 因此依次尝试备用 JSON 接口，任意一个返回 "ip" 字段即停止。
+  # 备用接口没有 emoji / isp 字段时，对应变量留空即可。
   {
-    local IP4_JSON=$(wget $BIND_ADDRESS4 -4 -qO- --no-check-certificate --tries=2 --timeout=2 https://ip.cloudflare.now.cc${IS_CHINESE})
-    [ -n "$IP4_JSON" ] && echo "$IP4_JSON" > $TEMP_DIR/ip4.json
+    local _src _json
+    for _src in 'https://ip.cloudflare.now.cc' 'https://ipinfo.io/json'; do
+      if [[ "$_src" == *cloudflare* ]]; then
+        _json=$(wget $BIND_ADDRESS4 -4 -qO- --no-check-certificate --tries=1 --timeout=4 "${_src}${IS_CHINESE}" 2>/dev/null)
+      else
+        _json=$(wget $BIND_ADDRESS4 -4 -qO- --no-check-certificate --tries=1 --timeout=4 "$_src" 2>/dev/null)
+      fi
+      grep -q '"ip"' <<< "$_json" && { echo "$_json" > $TEMP_DIR/ip4.json; break; }
+    done
   }&
 
   {
-    local IP6_JSON=$(wget $BIND_ADDRESS6 -6 -qO- --no-check-certificate --tries=2 --timeout=2 https://ip.cloudflare.now.cc${IS_CHINESE})
-    [ -n "$IP6_JSON" ] && echo "$IP6_JSON" > $TEMP_DIR/ip6.json
+    local _src6 _json6
+    for _src6 in 'https://ip.cloudflare.now.cc' 'https://ipinfo.io/json'; do
+      if [[ "$_src6" == *cloudflare* ]]; then
+        _json6=$(wget $BIND_ADDRESS6 -6 -qO- --no-check-certificate --tries=1 --timeout=4 "${_src6}${IS_CHINESE}" 2>/dev/null)
+      else
+        _json6=$(wget $BIND_ADDRESS6 -6 -qO- --no-check-certificate --tries=1 --timeout=4 "$_src6" 2>/dev/null)
+      fi
+      grep -q '"ip"' <<< "$_json6" && { echo "$_json6" > $TEMP_DIR/ip6.json; break; }
+    done
   }&
 
   wait
@@ -2344,6 +2422,8 @@ check_system_ip() {
     COUNTRY4=$(awk -F '"' '/"country"/{print $4}' <<< "$IP4_DATA")
     EMOJI4=$(awk -F '"' '/"emoji"/{print $4}' <<< "$IP4_DATA")
     ASNORG4=$(awk -F '"' '/"isp"/{print $4}' <<< "$IP4_DATA")
+    # ipinfo.io 用 org 而不是 isp
+    [ -n "$ASNORG4" ] || ASNORG4=$(awk -F '"' '/"org"/{print $4}' <<< "$IP4_DATA")
     rm -f $TEMP_DIR/ip4.json
   fi
 
@@ -2353,8 +2433,13 @@ check_system_ip() {
     COUNTRY6=$(awk -F '"' '/"country"/{print $4}' <<< "$IP6_DATA")
     EMOJI6=$(awk -F '"' '/"emoji"/{print $4}' <<< "$IP6_DATA")
     ASNORG6=$(awk -F '"' '/"isp"/{print $4}' <<< "$IP6_DATA")
+    [ -n "$ASNORG6" ] || ASNORG6=$(awk -F '"' '/"org"/{print $4}' <<< "$IP6_DATA")
     rm -f $TEMP_DIR/ip6.json
   fi
+
+  # 所有 JSON 接口都不可用时，用纯文本接口兜底：只保证拿到 IP，国家 / ASN 留空
+  [ -n "$WAN4" ] || WAN4=$(_wan_ip_plain 4)
+  [ -n "$WAN6" ] || WAN6=$(_wan_ip_plain 6)
 
   if grep -qi 'cloudflare' <<< "$ASNORG4$ASNORG6"; then
     if grep -qi 'cloudflare' <<< "$ASNORG6" && [ -n "$WAN4" ] && ! grep -qi 'cloudflare' <<< "$ASNORG4"; then
@@ -2374,6 +2459,96 @@ check_system_ip() {
   elif [ -n "$WAN6" ]; then
     SERVER_IP_DEFAULT=$WAN6
   fi
+}
+
+# ---------------- BBR 加速管理（内置实现，不依赖内核版本） ----------------
+# 旧版 argox -b 直接调用 ylx2016/Linux-NetSpeed 的 tcp.sh，该脚本只识别 4.9 / 5.x / 6.x 内核，
+# 在 7.x 内核上会误报「未安装加速内核」并引导用户升级内核；ARM / Oracle 上换内核有开不了机的风险。
+# bbr 自 4.9 起就是内核内置算法，检测与开启只需要 sysctl，无需换内核。
+BBR_CONF_FILE='/etc/sysctl.d/99-bbr.conf'
+
+# 读取当前拥塞控制 / 队列算法
+bbr_probe() {
+  BBR_CC=$(awk '{print $1}' /proc/sys/net/ipv4/tcp_congestion_control 2>/dev/null)
+  BBR_QDISC=$(awk '{print $1}' /proc/sys/net/core/default_qdisc 2>/dev/null)
+  [ -n "$BBR_CC" ] || BBR_CC='unknown'
+  [ -n "$BBR_QDISC" ] || BBR_QDISC='unknown'
+}
+
+# 内核是否提供 bbr（内置或可加载模块）
+bbr_supported() {
+  grep -qw 'bbr' /proc/sys/net/ipv4/tcp_available_congestion_control 2>/dev/null && return 0
+  modprobe tcp_bbr >/dev/null 2>&1
+  grep -qw 'bbr' /proc/sys/net/ipv4/tcp_available_congestion_control 2>/dev/null
+}
+
+# 开启 bbr + fq 并持久化
+bbr_enable() {
+  bbr_probe
+  if [ "$BBR_CC" = 'bbr' ] && [ "$BBR_QDISC" = 'fq' ]; then
+    info "\n $(text 200) "
+    return 0
+  fi
+  if ! bbr_supported; then
+    warning "\n $(text 201) "
+    return 1
+  fi
+  mkdir -p "$(dirname "$BBR_CONF_FILE")" 2>/dev/null
+  {
+    echo 'net.core.default_qdisc = fq'
+    echo 'net.ipv4.tcp_congestion_control = bbr'
+  } > "$BBR_CONF_FILE"
+  sysctl --system >/dev/null 2>&1 || sysctl -p "$BBR_CONF_FILE" >/dev/null 2>&1
+  # 兜底立即生效（精简系统 / 容器里 sysctl --system 可能不可用）
+  sysctl -w net.core.default_qdisc=fq >/dev/null 2>&1
+  sysctl -w net.ipv4.tcp_congestion_control=bbr >/dev/null 2>&1
+  bbr_probe
+  if [ "$BBR_CC" = 'bbr' ]; then
+    info "\n $(text 202) "
+    return 0
+  fi
+  warning "\n $(text 203) "
+  return 1
+}
+
+# 关闭 bbr，恢复 cubic + fq_codel
+bbr_disable() {
+  rm -f "$BBR_CONF_FILE" 2>/dev/null
+  # 清掉其它 sysctl 文件里的同类配置，避免重启后被重新拉起
+  sed -i '/^[[:space:]]*net\.ipv4\.tcp_congestion_control[[:space:]]*=/d; /^[[:space:]]*net\.core\.default_qdisc[[:space:]]*=/d' \
+    /etc/sysctl.conf /etc/sysctl.d/*.conf 2>/dev/null
+  sysctl -w net.ipv4.tcp_congestion_control=cubic >/dev/null 2>&1
+  sysctl -w net.core.default_qdisc=fq_codel >/dev/null 2>&1
+  bbr_probe
+  info "\n $(text 204) "
+}
+
+# BBR 菜单：内置开关 + 可选进入原脚本（升级内核 / BBRplus / 锐速 / DD）
+bbr_menu() {
+  local _choose _pause _bbr_kern _bbr_state
+  check_root
+  while :; do
+    clear
+    bbr_probe
+    _bbr_kern=$(uname -r)
+    if [ "$BBR_CC" = 'bbr' ]; then _bbr_state=$(text 208); else _bbr_state=$(text 209); fi
+    echo -e "======================================================================================================================\n"
+    info " $(text 198) "
+    info " $(text 199) "
+    echo -e "\n======================================================================================================================\n"
+    hint " 1. $(text 205) "
+    hint " 2. $(text 206) "
+    hint " 3. $(text 207) "
+    hint " 0. $(text 35) "
+    reading "\n $(text 24) " _choose
+    case "$_choose" in
+      1) bbr_enable; reading "\n $(text 210) " _pause ;;
+      2) bbr_disable; reading "\n $(text 210) " _pause ;;
+      3) bash <(wget --no-check-certificate -qO- "${GH_PROXY}https://raw.githubusercontent.com/ylx2016/Linux-NetSpeed/master/tcp.sh"); exit ;;
+      0) exit 0 ;;
+      *) warning " $(text 36) " && sleep 1 ;;
+    esac
+  done
 }
 
 # 定义 Argo 变量（协议选择已在 xray_variable 中完成，此处只处理隧道配置）
@@ -6334,7 +6509,7 @@ menu_setting() {
     ACTION[9]() { change_outbound_prefer; exit; }
     ACTION[10]() { probe_outbound_exit; exit; }
     ACTION[11]() { version; exit; }
-    ACTION[12]() { bash <(wget --no-check-certificate -qO- ${GH_PROXY}https://raw.githubusercontent.com/ylx2016/Linux-NetSpeed/master/tcp.sh); exit; }
+    ACTION[12]() { bbr_menu; exit; }
     ACTION[13]() { uninstall; exit; }
     ACTION[14]() { bash <(wget --no-check-certificate -qO- ${GH_PROXY}https://raw.githubusercontent.com/fscarmen/sing-box/main/sing-box.sh) -$L; exit; }
     ACTION[15]() { bash <(wget --no-check-certificate -qO- ${GH_PROXY}https://raw.githubusercontent.com/fscarmen/sba/main/sba.sh) -$L; exit; }
@@ -6349,7 +6524,7 @@ menu_setting() {
 
     ACTION[1]() { NONINTERACTIVE_INSTALL='noninteractive_install'; fast_install_variables; install_argox; export_list; create_shortcut; exit;}
     ACTION[2]() { install_argox; export_list; create_shortcut; exit; }
-    ACTION[3]() { bash <(wget --no-check-certificate -qO- ${GH_PROXY}https://raw.githubusercontent.com/ylx2016/Linux-NetSpeed/master/tcp.sh); exit; }
+    ACTION[3]() { bbr_menu; exit; }
     ACTION[4]() { bash <(wget --no-check-certificate -qO- ${GH_PROXY}https://raw.githubusercontent.com/fscarmen/sing-box/main/sing-box.sh) -$L; exit; }
     ACTION[5]() { bash <(wget --no-check-certificate -qO- ${GH_PROXY}https://raw.githubusercontent.com/fscarmen/sba/main/sba.sh) -$L; exit; }
   fi
@@ -6364,6 +6539,10 @@ menu() {
   info " $(text 17): $VERSION\n $(text 18): $(text 1)\n $(text 19):\n\t $(text 20): $SYS\n\t $(text 21): $(uname -r)\n\t $(text 22): $ARGO_ARCH\n\t $(text 23): $VIRT "
   info "\t IPv4:  $WAN4 $COUNTRY4 $ASNORG4 "
   info "\t IPv6:  $WAN6 $COUNTRY6 $ASNORG6 "
+  bbr_probe
+  local _bbr_state
+  if [ "$BBR_CC" = 'bbr' ]; then _bbr_state=$(text 208); else _bbr_state=$(text 209); fi
+  info "\t BBR:   ${BBR_CC} + ${BBR_QDISC} ${_bbr_state} "
   _sv() {
     local s="$1"
     if [ "$L" = 'C' ]; then
@@ -6642,7 +6821,7 @@ while getopts ":AaXxTtDdUuNnVvBbRrWwPpIiSsF:f:KkLl" OPTNAME; do
     u ) select_language; check_system_info; uninstall; exit 0;;
     n ) select_language; check_system_info; export_list; exit 0 ;;
     v ) select_language; check_system_info; check_arch; version; exit 0;;
-    b ) select_language; bash <(wget --no-check-certificate -qO- "${GH_PROXY}https://raw.githubusercontent.com/ylx2016/Linux-NetSpeed/master/tcp.sh"); exit ;;
+    b ) select_language; bbr_menu; exit 0 ;;
     f ) NONINTERACTIVE_INSTALL='noninteractive_install'; VARIABLE_FILE=$OPTARG; . $VARIABLE_FILE ;;
     k|l ) NONINTERACTIVE_INSTALL='noninteractive_install'; fast_install_variables ;;
   esac
