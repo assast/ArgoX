@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # 当前脚本版本号
-VERSION='2.0.30 (2026.12.04)'
+VERSION='2.0.31 (2026.12.05)'
 
 # Github 反代加速代理
 GITHUB_PROXY=('https://hub.glowp.xyz/' 'https://proxy.vvvv.ee/')
@@ -84,8 +84,8 @@ mkdir -p "$TEMP_DIR"
 
 E[0]="Language:\n 1. English (default) \n 2. 简体中文"
 C[0]="${E[0]}"
-E[1]="v2.0.30: IP detection falls back to multiple public APIs when the default one fails; built-in BBR manager (no kernel upgrade needed) and BBR status shown in the menu"
-C[1]="v2.0.30: IP 识别增加多接口兜底（默认接口故障时自动切换）；内置 BBR 管理（无需升级内核），菜单直接显示 BBR 状态"
+E[1]="v2.0.31: Service watchdog now also probes the WARP outbound through the running service; restarts xray after 3 consecutive failures (a dead wireguard session leaves the process active and used to go unnoticed)"
+C[1]="v2.0.31: 服务守护新增 WARP 出站探活（借运行中服务的 socks 入站探测），连续 3 次失败自动重启 xray；wireguard 会话静默死亡时进程仍是 active，以前发现不了"
 E[2]="Project to create Argo tunnels and Xray specifically for VPS, detailed:[https://github.com/fscarmen/argox]\n Features:\n\t • Allows the creation of Argo tunnels via Token, Json and ad hoc methods. User can easily obtain the json at https://fscarmen.cloudflare.now.cc .\n\t • Extremely fast installation method, saving users time.\n\t • Support system: Ubuntu, Debian, CentOS, Alpine and Arch Linux 3.\n\t • Support architecture: AMD,ARM and s390x\n"
 C[2]="本项目专为 VPS 添加 Argo 隧道及 Xray,详细说明: [https://github.com/fscarmen/argox]\n 脚本特点:\n\t • 允许通过 Token, Json 及 临时方式来创建 Argo 隧道,用户通过以下网站轻松获取 json: https://fscarmen.cloudflare.now.cc\n\t • 极速安装方式,大大节省用户时间\n\t • 智能判断操作系统: Ubuntu 、Debian 、CentOS 、Alpine 和 Arch Linux,请务必选择 LTS 系统\n\t • 支持硬件结构类型: AMD 和 ARM\n"
 E[3]="Input errors up to 5 times.The script is aborted."
@@ -450,8 +450,8 @@ E[182]="Service watchdog (argox menu)"
 C[182]="服务守护 (watchdog)"
 E[183]="Watchdog: not enabled"
 C[183]="服务守护：未启用"
-E[184]="Enable watchdog? It brings argo/xray back when they stop unexpectedly. [y/N]:"
-C[184]="是否启用服务守护？argo/xray 异常停止时自动拉起。 [y/N]:"
+E[184]="Enable watchdog? It brings argo/xray back when they stop unexpectedly, and restarts xray when the WARP outbound keeps failing. [y/N]:"
+C[184]="是否启用服务守护？argo/xray 异常停止时自动拉起；WARP 出站连续探测失败时自动重启 xray。 [y/N]:"
 E[185]="Watchdog: enabled, every \${_wd_min} minute(s)"
 C[185]="服务守护：已启用，每 \${_wd_min} 分钟检查一次"
 E[186]=" 1. 1 minute\n 2. 5 minutes\n 3. 10 minutes\n 4. 30 minutes\n 5. 60 minutes"
@@ -2133,6 +2133,11 @@ WATCHDOG_SERVICE='/etc/systemd/system/argox-watchdog.service'
 WATCHDOG_TIMER='/etc/systemd/system/argox-watchdog.timer'
 WATCHDOG_OPENRC='/etc/init.d/argox-watchdog'
 WATCHDOG_INTERVALS=(1 5 10 30 60)
+# 出站探活：用运行中服务的 socks 入站探测 warp 出站，连续失败达阈值时重启 xray
+# （wireguard 会话会静默死亡，进程仍是 active，单靠 systemctl is-active 看不出来）
+WATCHDOG_PROBE="$WORK_DIR/warp-probe.sh"
+WATCHDOG_FAIL_FILE="$WORK_DIR/watchdog.warp.fails"
+WATCHDOG_PROBE_MAX_FAILS=3
 
 # 输出当前检查间隔（分钟），未启用输出 0
 watchdog_status() {
@@ -2153,23 +2158,104 @@ watchdog_status() {
 
 watchdog_install() {
   local _min="${1:-1}"
+  rm -f "$WATCHDOG_FAIL_FILE"
+
+  # 出站探活脚本：借运行中服务的 socks 入站探测 warp 出站，不另起 xray 进程
+  # （另起进程会用同一个 wireguard 私钥新建会话，探不出主服务会话已死，还会干扰主服务）
+  # 退出码: 0=正常或未达阈值  1=连续失败达阈值，调用方应重启 xray  2=不适用
+  cat > "$WATCHDOG_PROBE" << 'PROBE_EOF'
+#!/bin/bash
+# ArgoX 出站探活：用运行中 xray 服务的 socks 入站探测 warp 出站是否可用
+WORK_DIR='__WORK_DIR__'
+FAIL_FILE="$WORK_DIR/watchdog.warp.fails"
+MAX_FAILS=__MAX_FAILS__
+PROBE_URL='https://api.ipify.org'
+
+JQ="$WORK_DIR/jq"
+[ -x "$JQ" ] || exit 2
+command -v curl >/dev/null 2>&1 || exit 2
+[ -s "$WORK_DIR/inbound.json" ] && [ -s "$WORK_DIR/outbound.json" ] || exit 2
+
+# 1) 路由里指向 warp 出站的入站标签
+_tags=$("$JQ" -r '[.routing.rules[]? | select((.outboundTag // "") | test("warp")) | .inboundTag[]?] | unique | .[]' "$WORK_DIR/outbound.json" 2>/dev/null)
+[ -n "$_tags" ] || exit 2
+
+# 2) 挑一个对应的 socks 入站（只有 socks 能被 curl 直接使用）
+_conn=''
+while IFS= read -r _t; do
+  [ -n "$_t" ] || continue
+  _conn=$("$JQ" -r --arg t "$_t" '
+    [.inbounds[]? | select(.tag == $t and .protocol == "socks")][0]
+    | if . == null then "" else "\(.port)\t\(.settings.accounts[0].user // "")\t\(.settings.accounts[0].pass // "")" end
+  ' "$WORK_DIR/inbound.json" 2>/dev/null)
+  [ -n "$_conn" ] && break
+done <<< "$_tags"
+[ -n "$_conn" ] || exit 2
+
+_port=$(printf '%s' "$_conn" | cut -f1)
+_user=$(printf '%s' "$_conn" | cut -f2)
+_pass=$(printf '%s' "$_conn" | cut -f3)
+if [ -n "$_user" ]; then
+  _proxy="socks5h://${_user}:${_pass}@127.0.0.1:${_port}"
+else
+  _proxy="socks5h://127.0.0.1:${_port}"
+fi
+
+_ip=$(curl -sS --max-time 10 --proxy "$_proxy" "$PROBE_URL" 2>/dev/null | tr -d '[:space:]')
+
+_ok=0
+if [[ "$_ip" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
+  _ok=1
+  # 出口仍等于本机 IP，说明 warp 出站没生效（回落到了 direct），同样算异常
+  _srv=$(awk -F= '/^serverIp=/{print $2; exit}' "$WORK_DIR/custom" 2>/dev/null | tr -d '[:space:]')
+  [ -n "$_srv" ] && [ "$_ip" = "$_srv" ] && _ok=0
+fi
+
+if [ "$_ok" = '1' ]; then
+  rm -f "$FAIL_FILE"
+  exit 0
+fi
+
+_fails=$(cat "$FAIL_FILE" 2>/dev/null || printf '0')
+[[ "$_fails" =~ ^[0-9]+$ ]] || _fails=0
+_fails=$((_fails + 1))
+printf '%s' "$_fails" > "$FAIL_FILE"
+if [ "$_fails" -ge "$MAX_FAILS" ]; then
+  echo "argox-watchdog: warp 出站连续探测失败 ${_fails} 次（出口=[${_ip}]），准备重启 xray"
+  exit 1
+fi
+exit 0
+PROBE_EOF
+  sed -i "s|__WORK_DIR__|${WORK_DIR}|; s|__MAX_FAILS__|${WATCHDOG_PROBE_MAX_FAILS}|" "$WATCHDOG_PROBE"
+  chmod +x "$WATCHDOG_PROBE"
+
   if [ "$SYSTEM" = 'Alpine' ]; then
     local _secs=$(( _min * 60 ))
     cat > "$WATCHDOG_SCRIPT" << 'EOF'
 #!/bin/sh
-# ArgoX 服务守护（OpenRC）：服务仍加入 default 运行级（未被 argox -a 主动停用）却没在跑时拉起
+# ArgoX 服务守护（OpenRC）：服务仍加入 default 运行级（未被 argox -a 主动停用）却没在跑时拉起；
+# 再探活 warp 出站，连续失败达阈值时重启 xray（wireguard 会话静默死亡时进程仍是 active）
 INTERVAL=__INTERVAL__
 while :; do
   sleep "$INTERVAL"
+  _started=0
   for app in argo xray; do
     [ -x "/etc/init.d/$app" ] || continue
     rc-update show default 2>/dev/null | grep -qw "$app" || continue
     rc-service "$app" status >/dev/null 2>&1 && continue
-    rc-service "$app" start >/dev/null 2>&1
+    rc-service "$app" start >/dev/null 2>&1 && [ "$app" = 'xray' ] && _started=1
   done
+  # 刚拉起 xray 时跳过本次探活，给 wireguard 握手留时间
+  [ "$_started" = '1' ] && continue
+  rc-service xray status >/dev/null 2>&1 || continue
+  [ -x __PROBE__ ] || continue
+  __PROBE__
+  [ $? -eq 1 ] || continue
+  rc-service xray restart >/dev/null 2>&1
+  rm -f __FAILFILE__
 done
 EOF
-    sed -i "s/__INTERVAL__/${_secs}/" "$WATCHDOG_SCRIPT"
+    sed -i "s/__INTERVAL__/${_secs}/; s|__PROBE__|${WATCHDOG_PROBE}|g; s|__FAILFILE__|${WATCHDOG_FAIL_FILE}|" "$WATCHDOG_SCRIPT"
     cat > "$WATCHDOG_OPENRC" << EOF
 #!/sbin/openrc-run
 description="ArgoX service watchdog"
@@ -2185,14 +2271,25 @@ EOF
   fi
   cat > "$WATCHDOG_SCRIPT" << 'EOF'
 #!/bin/sh
-# ArgoX 服务守护：服务已启用（未被 argox -a 主动停用）却没在跑时拉起
+# ArgoX 服务守护：服务已启用（未被 argox -a 主动停用）却没在跑时拉起；
+# 再探活 warp 出站，连续失败达阈值时重启 xray（wireguard 会话静默死亡时进程仍是 active）
+_started=0
 for app in argo xray; do
   systemctl is-enabled --quiet "$app" 2>/dev/null || continue
   systemctl is-active --quiet "$app" && continue
   systemctl reset-failed "$app" >/dev/null 2>&1
-  systemctl start "$app" >/dev/null 2>&1
+  systemctl start "$app" >/dev/null 2>&1 && [ "$app" = 'xray' ] && _started=1
 done
+# 刚拉起 xray 时跳过本次探活，给 wireguard 握手留时间
+[ "$_started" = '1' ] && exit 0
+systemctl is-active --quiet xray || exit 0
+[ -x __PROBE__ ] || exit 0
+__PROBE__
+[ $? -eq 1 ] || exit 0
+systemctl restart xray >/dev/null 2>&1
+rm -f __FAILFILE__
 EOF
+  sed -i "s|__PROBE__|${WATCHDOG_PROBE}|g; s|__FAILFILE__|${WATCHDOG_FAIL_FILE}|" "$WATCHDOG_SCRIPT"
   chmod +x "$WATCHDOG_SCRIPT"
 
   cat > "$WATCHDOG_SERVICE" << EOF
@@ -2227,14 +2324,14 @@ watchdog_remove() {
   if [ "$SYSTEM" = 'Alpine' ]; then
     rc-service argox-watchdog stop >/dev/null 2>&1
     rc-update del argox-watchdog default >/dev/null 2>&1
-    rm -f "$WATCHDOG_OPENRC" "$WATCHDOG_SCRIPT" /run/argox-watchdog.pid
+    rm -f "$WATCHDOG_OPENRC" "$WATCHDOG_SCRIPT" "$WATCHDOG_PROBE" "$WATCHDOG_FAIL_FILE" /run/argox-watchdog.pid
     return 0
   fi
   if command -v systemctl >/dev/null 2>&1; then
     systemctl disable --now argox-watchdog.timer >/dev/null 2>&1
     systemctl stop argox-watchdog.service >/dev/null 2>&1
   fi
-  rm -f "$WATCHDOG_TIMER" "$WATCHDOG_SERVICE" "$WATCHDOG_SCRIPT"
+  rm -f "$WATCHDOG_TIMER" "$WATCHDOG_SERVICE" "$WATCHDOG_SCRIPT" "$WATCHDOG_PROBE" "$WATCHDOG_FAIL_FILE"
   if command -v systemctl >/dev/null 2>&1; then
     systemctl daemon-reload >/dev/null 2>&1
   fi
