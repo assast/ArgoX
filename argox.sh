@@ -2137,6 +2137,7 @@ WATCHDOG_INTERVALS=(1 5 10 30 60)
 # （wireguard 会话会静默死亡，进程仍是 active，单靠 systemctl is-active 看不出来）
 WATCHDOG_PROBE="$WORK_DIR/warp-probe.sh"
 WATCHDOG_FAIL_FILE="$WORK_DIR/watchdog.warp.fails"
+WATCHDOG_LAST_FILE="$WORK_DIR/watchdog.warp.last"
 WATCHDOG_PROBE_MAX_FAILS=3
 
 # 输出当前检查间隔（分钟），未启用输出 0
@@ -2221,6 +2222,12 @@ _fails=$(cat "$FAIL_FILE" 2>/dev/null || printf '0')
 _fails=$((_fails + 1))
 printf '%s' "$_fails" > "$FAIL_FILE"
 if [ "$_fails" -ge "$MAX_FAILS" ]; then
+  # 冷却：重启后 10 分钟内不再重复触发，避免 WARP 长期不可用时把 xray 重启成循环
+  _last=$(cat "$WORK_DIR/watchdog.warp.last" 2>/dev/null || printf '0')
+  [[ "$_last" =~ ^[0-9]+$ ]] || _last=0
+  if [ "$_last" -gt 0 ] && [ $(( $(date +%s) - _last )) -lt 600 ]; then
+    exit 0
+  fi
   echo "argox-watchdog: warp 出站连续探测失败 ${_fails} 次（出口=[${_ip}]），准备重启 xray"
   exit 1
 fi
@@ -2253,9 +2260,10 @@ while :; do
   [ $? -eq 1 ] || continue
   rc-service xray restart >/dev/null 2>&1
   rm -f __FAILFILE__
+  date +%s > __LASTFILE__
 done
 EOF
-    sed -i "s/__INTERVAL__/${_secs}/; s|__PROBE__|${WATCHDOG_PROBE}|g; s|__FAILFILE__|${WATCHDOG_FAIL_FILE}|" "$WATCHDOG_SCRIPT"
+    sed -i "s/__INTERVAL__/${_secs}/; s|__PROBE__|${WATCHDOG_PROBE}|g; s|__FAILFILE__|${WATCHDOG_FAIL_FILE}|; s|__LASTFILE__|${WATCHDOG_LAST_FILE}|" "$WATCHDOG_SCRIPT"
     cat > "$WATCHDOG_OPENRC" << EOF
 #!/sbin/openrc-run
 description="ArgoX service watchdog"
@@ -2288,8 +2296,9 @@ __PROBE__
 [ $? -eq 1 ] || exit 0
 systemctl restart xray >/dev/null 2>&1
 rm -f __FAILFILE__
+date +%s > __LASTFILE__
 EOF
-  sed -i "s|__PROBE__|${WATCHDOG_PROBE}|g; s|__FAILFILE__|${WATCHDOG_FAIL_FILE}|" "$WATCHDOG_SCRIPT"
+  sed -i "s|__PROBE__|${WATCHDOG_PROBE}|g; s|__FAILFILE__|${WATCHDOG_FAIL_FILE}|; s|__LASTFILE__|${WATCHDOG_LAST_FILE}|" "$WATCHDOG_SCRIPT"
   chmod +x "$WATCHDOG_SCRIPT"
 
   cat > "$WATCHDOG_SERVICE" << EOF
@@ -2324,14 +2333,14 @@ watchdog_remove() {
   if [ "$SYSTEM" = 'Alpine' ]; then
     rc-service argox-watchdog stop >/dev/null 2>&1
     rc-update del argox-watchdog default >/dev/null 2>&1
-    rm -f "$WATCHDOG_OPENRC" "$WATCHDOG_SCRIPT" "$WATCHDOG_PROBE" "$WATCHDOG_FAIL_FILE" /run/argox-watchdog.pid
+    rm -f "$WATCHDOG_OPENRC" "$WATCHDOG_SCRIPT" "$WATCHDOG_PROBE" "$WATCHDOG_FAIL_FILE" "$WATCHDOG_LAST_FILE" /run/argox-watchdog.pid
     return 0
   fi
   if command -v systemctl >/dev/null 2>&1; then
     systemctl disable --now argox-watchdog.timer >/dev/null 2>&1
     systemctl stop argox-watchdog.service >/dev/null 2>&1
   fi
-  rm -f "$WATCHDOG_TIMER" "$WATCHDOG_SERVICE" "$WATCHDOG_SCRIPT" "$WATCHDOG_PROBE" "$WATCHDOG_FAIL_FILE"
+  rm -f "$WATCHDOG_TIMER" "$WATCHDOG_SERVICE" "$WATCHDOG_SCRIPT" "$WATCHDOG_PROBE" "$WATCHDOG_FAIL_FILE" "$WATCHDOG_LAST_FILE"
   if command -v systemctl >/dev/null 2>&1; then
     systemctl daemon-reload >/dev/null 2>&1
   fi
