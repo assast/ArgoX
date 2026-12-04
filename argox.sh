@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # 当前脚本版本号
-VERSION='2.0.31 (2026.12.05)'
+VERSION='2.0.32 (2026.12.05)'
 
 # Github 反代加速代理
 GITHUB_PROXY=('https://hub.glowp.xyz/' 'https://proxy.vvvv.ee/')
@@ -84,8 +84,8 @@ mkdir -p "$TEMP_DIR"
 
 E[0]="Language:\n 1. English (default) \n 2. 简体中文"
 C[0]="${E[0]}"
-E[1]="v2.0.31: Service watchdog now also probes the WARP outbound through the running service; restarts xray after 3 consecutive failures (a dead wireguard session leaves the process active and used to go unnoticed)"
-C[1]="v2.0.31: 服务守护新增 WARP 出站探活（借运行中服务的 socks 入站探测），连续 3 次失败自动重启 xray；wireguard 会话静默死亡时进程仍是 active，以前发现不了"
+E[1]="v2.0.32: Use the correctly-cased repo path (assast/ArgoX) in all raw URLs. GitHub caches the lower-cased path separately and it can serve a stale copy for a long time"
+C[1]="v2.0.32: 所有 raw 地址改用仓库正确大小写（assast/ArgoX）。GitHub 对小写路径是另一份缓存，会长时间返回旧版本"
 E[2]="Project to create Argo tunnels and Xray specifically for VPS, detailed:[https://github.com/fscarmen/argox]\n Features:\n\t • Allows the creation of Argo tunnels via Token, Json and ad hoc methods. User can easily obtain the json at https://fscarmen.cloudflare.now.cc .\n\t • Extremely fast installation method, saving users time.\n\t • Support system: Ubuntu, Debian, CentOS, Alpine and Arch Linux 3.\n\t • Support architecture: AMD,ARM and s390x\n"
 C[2]="本项目专为 VPS 添加 Argo 隧道及 Xray,详细说明: [https://github.com/fscarmen/argox]\n 脚本特点:\n\t • 允许通过 Token, Json 及 临时方式来创建 Argo 隧道,用户通过以下网站轻松获取 json: https://fscarmen.cloudflare.now.cc\n\t • 极速安装方式,大大节省用户时间\n\t • 智能判断操作系统: Ubuntu 、Debian 、CentOS 、Alpine 和 Arch Linux,请务必选择 LTS 系统\n\t • 支持硬件结构类型: AMD 和 ARM\n"
 E[3]="Input errors up to 5 times.The script is aborted."
@@ -587,7 +587,7 @@ check_cdn() {
   local PROXY CODE PID CMD
   local _WAIT_COUNT=120
   local PIDS=()
-  local RAW_URL='https://raw.githubusercontent.com/assast/argox/main/argox.sh'
+  local RAW_URL='https://raw.githubusercontent.com/assast/ArgoX/main/argox.sh'
 
   # 确定下载工具：优先 wget，次选 curl
   if command -v wget >/dev/null 2>&1; then
@@ -5160,7 +5160,7 @@ create_shortcut() {
   cat > $WORK_DIR/ax.sh << EOF
 #!/usr/bin/env bash
 
-bash <(wget --no-check-certificate -qO- ${GH_PROXY}https://raw.githubusercontent.com/assast/argox/main/argox.sh) \$1
+bash <(wget --no-check-certificate -qO- ${GH_PROXY}https://raw.githubusercontent.com/assast/ArgoX/main/argox.sh) \$1
 EOF
   chmod +x $WORK_DIR/ax.sh
   ln -sf $WORK_DIR/ax.sh /usr/bin/argox

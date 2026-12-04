@@ -158,7 +158,7 @@
 ## 交互式运行脚本
 
 ```
-bash <(wget -qO- https://raw.githubusercontent.com/assast/argox/main/argox.sh)
+bash <(wget -qO- https://raw.githubusercontent.com/assast/ArgoX/main/argox.sh)
 ```
 
   | 参数 | 说明 |
@@ -186,12 +186,12 @@ bash <(wget -qO- https://raw.githubusercontent.com/assast/argox/main/argox.sh)
 
 ### 中文
 ```
-bash <(wget -qO- https://raw.githubusercontent.com/assast/argox/main/argox.sh) -l
+bash <(wget -qO- https://raw.githubusercontent.com/assast/ArgoX/main/argox.sh) -l
 ```
 
 ### 英文
 ```
-bash <(wget -qO- https://raw.githubusercontent.com/assast/argox/main/argox.sh) -k
+bash <(wget -qO- https://raw.githubusercontent.com/assast/ArgoX/main/argox.sh) -k
 ```
 
 
