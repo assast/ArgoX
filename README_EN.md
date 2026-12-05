@@ -21,6 +21,8 @@
 * * *
 
 ## Update Information
+2026.12.05 v2.0.33 Friendlier preferred-address input: an invalid entry (e.g. accidentally typed Chinese) no longer aborts the script - it reports the expected format and asks again, giving up only after 8 invalid attempts; when exactly one direct-connect protocol is selected (SOCKS5 only, for example) the port prompt asks for that protocol's port directly, Enter keeps the default `55023` and the WARP port follows; internal re-parsing now brackets IPv6 so a custom `[IPv6]:port` is no longer rejected
+
 2026.12.02 v2.0.29 Service watchdog now supports Alpine: without systemd it uses an OpenRC service (`/etc/init.d/argox-watchdog` plus a looped check script) with the same 1/5/10/30/60-minute intervals, and menu item 16 is shown there as well; systems with neither systemd nor OpenRC still report unsupported
 
 2026.12.02 v2.0.28 WARP keepalive lowered from 30s to 25s (`WARP_KEEPALIVE`, default updated) to keep NAT / Cloudflare edge mappings warm and reduce silent WARP tunnel stalls; keepalive is mitigation only — a stalled tunnel still needs an Xray restart

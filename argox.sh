@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # 当前脚本版本号
-VERSION='2.0.32 (2026.12.05)'
+VERSION='2.0.33 (2026.12.05)'
 
 # Github 反代加速代理
 GITHUB_PROXY=('https://hub.glowp.xyz/' 'https://proxy.vvvv.ee/')
@@ -84,8 +84,8 @@ mkdir -p "$TEMP_DIR"
 
 E[0]="Language:\n 1. English (default) \n 2. 简体中文"
 C[0]="${E[0]}"
-E[1]="v2.0.32: Use the correctly-cased repo path (assast/ArgoX) in all raw URLs. GitHub caches the lower-cased path separately and it can serve a stale copy for a long time"
-C[1]="v2.0.32: 所有 raw 地址改用仓库正确大小写（assast/ArgoX）。GitHub 对小写路径是另一份缓存，会长时间返回旧版本"
+E[1]="v2.0.33: Invalid preferred address no longer aborts the script - it warns and asks again; SOCKS5 asks for its own port (Enter keeps 55023)"
+C[1]="v2.0.33: 优选地址输错不再直接退出脚本，而是提示并重新输入；SOCKS5 单独询问端口，直接回车用默认 55023"
 E[2]="Project to create Argo tunnels and Xray specifically for VPS, detailed:[https://github.com/fscarmen/argox]\n Features:\n\t • Allows the creation of Argo tunnels via Token, Json and ad hoc methods. User can easily obtain the json at https://fscarmen.cloudflare.now.cc .\n\t • Extremely fast installation method, saving users time.\n\t • Support system: Ubuntu, Debian, CentOS, Alpine and Arch Linux 3.\n\t • Support architecture: AMD,ARM and s390x\n"
 C[2]="本项目专为 VPS 添加 Argo 隧道及 Xray,详细说明: [https://github.com/fscarmen/argox]\n 脚本特点:\n\t • 允许通过 Token, Json 及 临时方式来创建 Argo 隧道,用户通过以下网站轻松获取 json: https://fscarmen.cloudflare.now.cc\n\t • 极速安装方式,大大节省用户时间\n\t • 智能判断操作系统: Ubuntu 、Debian 、CentOS 、Alpine 和 Arch Linux,请务必选择 LTS 系统\n\t • 支持硬件结构类型: AMD 和 ARM\n"
 E[3]="Input errors up to 5 times.The script is aborted."
@@ -476,6 +476,8 @@ E[195]="Failed to allocate local ports for WS/XHTTP protocols. Please free some 
 C[195]="为 WS/XHTTP 协议分配本地端口失败，请释放部分端口后重试"
 E[196]="WS/XHTTP protocols only listen on 127.0.0.1 and are proxied by Nginx; their local ports are auto-assigned and do not consume the direct-connect port range."
 C[196]="WS/XHTTP 协议仅监听 127.0.0.1，由 Nginx 反代，本地端口自动分配，不占用直连端口段"
+E[211]="\${TOTAL_STEPS:+(\${STEP_NUM}/\${TOTAL_STEPS}) }Enter the \${PROTO_NAME} port (\${MIN_PORT}-\${MAX_PORT}). Press Enter to keep the default \${START_PORT_DEFAULT}; the WARP port follows right after it:"
+C[211]="\${TOTAL_STEPS:+(\${STEP_NUM}/\${TOTAL_STEPS}) }请输入 \${PROTO_NAME} 端口（\${MIN_PORT}-\${MAX_PORT}），直接回车使用默认 \${START_PORT_DEFAULT}，WARP 端口自动顺延:"
 E[197]="No direct-connect ports to expose (only WS/XHTTP local ports), nothing to change."
 C[197]="当前没有需要对外暴露的直连端口（仅 WS/XHTTP 本地端口），无需修改"
 E[198]="BBR acceleration (built-in, no kernel upgrade needed)"
@@ -2827,7 +2829,16 @@ xray_variable() {
 
   if [ "$PORT_NEED" -gt 0 ] && ! grep -q 'noninteractive_install' <<< "$NONINTERACTIVE_INSTALL" && [ -z "$START_PORT" ]; then
     (( STEP_NUM++ )) || true
-    input_start_port "$PORT_NEED"
+    local PROTO_NAME=''
+    if [ "$PUBLIC_NUM" -eq 1 ]; then
+      # 只有一个直连协议：直接问该协议端口，回车留空即用默认值
+      for _proto in "${INSTALL_PROTOCOLS[@]}"; do
+        is_public_protocol "$_proto" && PROTO_NAME="${PROTOCOL_LIST[$(( $(asc "$_proto") - 98 ))]}" && break
+      done
+      input_start_port "$PORT_NEED" 211
+    else
+      input_start_port "$PORT_NEED"
+    fi
   fi
   START_PORT=${START_PORT:-"$START_PORT_DEFAULT"}
 
@@ -2932,22 +2943,14 @@ xray_variable() {
         for c in "${!CDN_DOMAIN[@]}"; do
           hint " $((c+1)). ${CDN_DOMAIN[c]} "
         done
-        reading "\n $(text 42) " CUSTOM_CDN
+        # 非法输入会重新询问，不会中断安装
+        input_preferred_addr 42 default || error " $(text 118) "
+        SERVER="$PREFERRED_ADDR"
+        SERVER_PORT="$PREFERRED_PORT"
+      else
+        SERVER="${CDN_DOMAIN[0]}"
+        SERVER_PORT=443
       fi
-      case "$CUSTOM_CDN" in
-        [1-9]|[1-9][0-9] )
-          [ "$CUSTOM_CDN" -le "${#CDN_DOMAIN[@]}" ] && SERVER="${CDN_DOMAIN[$((CUSTOM_CDN-1))]}" || SERVER="${CDN_DOMAIN[0]}"
-          SERVER_PORT=443
-          ;;
-        ?????* )
-          parse_preferred_addr "$CUSTOM_CDN" || error " $(text 118) "
-          SERVER="$PREFERRED_ADDR"
-          SERVER_PORT="$PREFERRED_PORT"
-          ;;
-        * )
-          SERVER="${CDN_DOMAIN[0]}"
-          SERVER_PORT=443
-      esac
     else
       SERVER='__CDN_UNSET__'
       SERVER_PORT=443
@@ -2955,7 +2958,7 @@ xray_variable() {
   fi
 
   if [[ -n "$SERVER" && "$SERVER" != '__CDN_UNSET__' ]]; then
-    parse_preferred_addr "${SERVER}:${SERVER_PORT:-443}" || error " $(text 118) "
+    parse_preferred_addr "$(preferred_endpoint "$SERVER" "${SERVER_PORT:-443}")" || error " $(text 118) "
     SERVER="$PREFERRED_ADDR"
     SERVER_PORT="$PREFERRED_PORT"
     SERVER_DISPLAY="$PREFERRED_DISPLAY"
@@ -3046,7 +3049,7 @@ fast_install_variables() {
   SERVER=${SERVER:-"${CDN_DOMAIN[0]}"}
   SERVER_PORT=${SERVER_PORT:-${cdnPort:-443}}
   if [ "$SERVER" != '__CDN_UNSET__' ]; then
-    parse_preferred_addr "${SERVER}:${SERVER_PORT}" || error " $(text 118) "
+    parse_preferred_addr "$(preferred_endpoint "$SERVER" "$SERVER_PORT")" || error " $(text 118) "
     SERVER="$PREFERRED_ADDR"
     SERVER_PORT="$PREFERRED_PORT"
     SERVER_DISPLAY="$PREFERRED_DISPLAY"
@@ -3139,6 +3142,7 @@ input_uuid() {
 PORT_CHECK_IGNORE=()
 input_start_port() {
   local NUM=$1
+  local PTEXT="${2:-56}"
   local PORT_ERROR_TIME=6
   while true; do
     [ "$PORT_ERROR_TIME" -lt 6 ] && unset IN_USED START_PORT
@@ -3146,7 +3150,7 @@ input_start_port() {
     if [ "$PORT_ERROR_TIME" = 0 ]; then
       error "\n $(text 3) \n"
     else
-      [ -z "$START_PORT" ] && reading "\n $(text 56) " START_PORT
+      [ -z "$START_PORT" ] && reading "\n $(text "$PTEXT") " START_PORT
     fi
     START_PORT=${START_PORT:-"$START_PORT_DEFAULT"}
     if [[ "$START_PORT" =~ ^[1-9][0-9]{2,4}$ && "$START_PORT" -ge "$MIN_PORT" && "$START_PORT" -le $(( MAX_PORT - NUM + 1 )) ]]; then
@@ -3278,6 +3282,16 @@ input_nginx_port() {
   done
 }
 
+# 拼接 host:port，IPv6 自动补方括号，避免解析失败
+preferred_endpoint() {
+  local _h="${1:-}" _p="${2:-443}"
+  if [[ "$_h" == *:* && "$_h" != \[* ]]; then
+    printf '[%s]:%s' "$_h" "$_p"
+  else
+    printf '%s:%s' "$_h" "$_p"
+  fi
+}
+
 parse_preferred_addr() {
   local _raw="$1" _host='' _port='443'
   _raw=$(printf '%s' "$_raw" | sed 's/[[:space:]]//g; s/：/:/g; s/。/./g; s/【/[/g; s/】/]/g')
@@ -3312,6 +3326,42 @@ parse_preferred_addr() {
     PREFERRED_DISPLAY="$_host:$_port"
   fi
   return 0
+}
+
+# 交互读取优选地址，输入非法时提示并重新输入，不会直接退出脚本
+# 用法: input_preferred_addr <提示文本编号> [empty]
+#   empty=default（默认）：空输入使用 CDN_DOMAIN[0]:443
+#   empty=cancel         ：空输入返回 1，由调用方保持原值 / 取消
+# 成功返回 0，并写入 PREFERRED_ADDR / PREFERRED_PORT / PREFERRED_DISPLAY
+# 返回 1 = 空输入取消；返回 2 = 连续多次非法输入
+input_preferred_addr() {
+  local _tid="${1:-42}" _empty="${2:-default}" _input _tries=0
+  while :; do
+    _input=''
+    reading "\n $(text "$_tid") " _input
+    _input="${_input#"${_input%%[![:space:]]*}"}"
+    _input="${_input%"${_input##*[![:space:]]}"}"
+    # 序号选择（1..CDN_DOMAIN 数量）
+    if [[ "$_input" =~ ^[0-9]{1,2}$ ]] && [ "$_input" -ge 1 ] && [ "$_input" -le "${#CDN_DOMAIN[@]}" ]; then
+      PREFERRED_ADDR="${CDN_DOMAIN[$((_input-1))]}"
+      PREFERRED_PORT=443
+      PREFERRED_DISPLAY="${PREFERRED_ADDR}:443"
+      return 0
+    fi
+    # 空输入：使用默认值或取消
+    if [ -z "$_input" ]; then
+      [ "$_empty" = 'cancel' ] && return 1
+      PREFERRED_ADDR="${CDN_DOMAIN[0]}"
+      PREFERRED_PORT=443
+      PREFERRED_DISPLAY="${CDN_DOMAIN[0]}:443"
+      return 0
+    fi
+    # 域名 / IPv4 / [IPv6]，可带 :端口
+    parse_preferred_addr "$_input" && return 0
+    (( _tries++ )) || true
+    warning "\n $(text 118) \n"
+    [ "$_tries" -ge 8 ] && return 2
+  done
 }
 
 # 从已安装的 inbound.json / protocols 等配置文件中读取各参数，供 export_list / change_protocols 复用
@@ -3374,7 +3424,7 @@ fetch_nodes_value() {
     SERVER='__CDN_UNSET__'
     SERVER_PORT=443
     SERVER_DISPLAY='__CDN_UNSET__'
-  elif parse_preferred_addr "${SERVER}:${SERVER_PORT}"; then
+  elif parse_preferred_addr "$(preferred_endpoint "$SERVER" "$SERVER_PORT")"; then
     SERVER="$PREFERRED_ADDR"
     SERVER_PORT="$PREFERRED_PORT"
     SERVER_DISPLAY="$PREFERRED_DISPLAY"
@@ -5962,21 +6012,9 @@ change_protocols() {
     for _c in "${!CDN_DOMAIN[@]}"; do
       hint " $((_c+1)). ${CDN_DOMAIN[_c]} "
     done
-    reading "\n $(text 42) " CUSTOM_CDN
-    case "$CUSTOM_CDN" in
-      [1-9]|[1-9][0-9] )
-        [ "$CUSTOM_CDN" -le "${#CDN_DOMAIN[@]}" ] && SERVER="${CDN_DOMAIN[$((CUSTOM_CDN-1))]}" || SERVER="${CDN_DOMAIN[0]}"
-        SERVER_PORT=443
-        ;;
-      ?????* )
-        parse_preferred_addr "$CUSTOM_CDN" || error " $(text 118) "
-        SERVER="$PREFERRED_ADDR"
-        SERVER_PORT="$PREFERRED_PORT"
-        ;;
-      * )
-        SERVER="${CDN_DOMAIN[0]}"
-        SERVER_PORT=443
-    esac
+    input_preferred_addr 42 default || error " $(text 118) "
+    SERVER="$PREFERRED_ADDR"
+    SERVER_PORT="$PREFERRED_PORT"
   fi
 
   # 若最终协议列表中不含任何 Reality 协议，清除公私钥
@@ -6374,26 +6412,20 @@ change_config() {
 
   hint ""
   if [ "$KEY" = "cdn" ]; then
-    local CUSTOM_CDN NEW_PORT NEW_DISPLAY
+    local NEW_PORT NEW_DISPLAY _pref_rc=0
     for _c in "${!CDN_DOMAIN[@]}"; do
       hint " $((_c+1)). ${CDN_DOMAIN[_c]} "
     done
-    reading "
- $(text 72) " CUSTOM_CDN
-    [ -z "$CUSTOM_CDN" ] && info " $(text 103) " && return
-    case "$CUSTOM_CDN" in
-      [1-9]|[1-9][0-9] )
-        [ "$CUSTOM_CDN" -le "${#CDN_DOMAIN[@]}" ] && NEW_VAL="${CDN_DOMAIN[$((CUSTOM_CDN-1))]}" || NEW_VAL="${CDN_DOMAIN[0]}"
-        NEW_PORT=443
-        NEW_DISPLAY="$NEW_VAL"
-        ;;
-      * )
-        parse_preferred_addr "$CUSTOM_CDN" || error " $(text 118) "
-        NEW_VAL="$PREFERRED_ADDR"
-        NEW_PORT="$PREFERRED_PORT"
-        NEW_DISPLAY="$PREFERRED_DISPLAY"
-        ;;
-    esac
+    # 空输入取消；非法输入会重新询问
+    input_preferred_addr 72 cancel || _pref_rc=$?
+    if [ "$_pref_rc" -eq 1 ]; then
+      info " $(text 103) "
+      return
+    fi
+    [ "$_pref_rc" -ne 0 ] && error " $(text 118) "
+    NEW_VAL="$PREFERRED_ADDR"
+    NEW_PORT="$PREFERRED_PORT"
+    NEW_DISPLAY="$PREFERRED_DISPLAY"
   else
     reading " $(text 60) " NEW_VAL
     [ -z "$NEW_VAL" ] && info " $(text 103) " && return
