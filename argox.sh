@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 # 当前脚本版本号
-VERSION='2.0.33 (2026.12.05)'
+VERSION='2.0.34 (2026.12.19)'
 
 # Github 反代加速代理
 GITHUB_PROXY=('https://hub.glowp.xyz/' 'https://proxy.vvvv.ee/')
@@ -84,8 +84,8 @@ mkdir -p "$TEMP_DIR"
 
 E[0]="Language:\n 1. English (default) \n 2. 简体中文"
 C[0]="${E[0]}"
-E[1]="v2.0.33: Invalid preferred address no longer aborts the script - it warns and asks again; SOCKS5 asks for its own port (Enter keeps 55023)"
-C[1]="v2.0.33: 优选地址输错不再直接退出脚本，而是提示并重新输入；SOCKS5 单独询问端口，直接回车用默认 55023"
+E[1]="v2.0.34: cloudflared disables auto-update in token/config modes; OpenRC watchdog uses restart so crashed argo/xray is recovered"
+C[1]="v2.0.34: cloudflared 在 token/json 模式下禁用自动更新；OpenRC watchdog 改用 restart，可拉起 crashed 状态的 argo/xray"
 E[2]="Project to create Argo tunnels and Xray specifically for VPS, detailed:[https://github.com/fscarmen/argox]\n Features:\n\t • Allows the creation of Argo tunnels via Token, Json and ad hoc methods. User can easily obtain the json at https://fscarmen.cloudflare.now.cc .\n\t • Extremely fast installation method, saving users time.\n\t • Support system: Ubuntu, Debian, CentOS, Alpine and Arch Linux 3.\n\t • Support architecture: AMD,ARM and s390x\n"
 C[2]="本项目专为 VPS 添加 Argo 隧道及 Xray,详细说明: [https://github.com/fscarmen/argox]\n 脚本特点:\n\t • 允许通过 Token, Json 及 临时方式来创建 Argo 隧道,用户通过以下网站轻松获取 json: https://fscarmen.cloudflare.now.cc\n\t • 极速安装方式,大大节省用户时间\n\t • 智能判断操作系统: Ubuntu 、Debian 、CentOS 、Alpine 和 Arch Linux,请务必选择 LTS 系统\n\t • 支持硬件结构类型: AMD 和 ARM\n"
 E[3]="Input errors up to 5 times.The script is aborted."
@@ -2252,7 +2252,7 @@ while :; do
     [ -x "/etc/init.d/$app" ] || continue
     rc-update show default 2>/dev/null | grep -qw "$app" || continue
     rc-service "$app" status >/dev/null 2>&1 && continue
-    rc-service "$app" start >/dev/null 2>&1 && [ "$app" = 'xray' ] && _started=1
+    rc-service "$app" restart >/dev/null 2>&1 && [ "$app" = 'xray' ] && _started=1
   done
   # 刚拉起 xray 时跳过本次探活，给 wireguard 握手留时间
   [ "$_started" = '1' ] && continue
@@ -4517,10 +4517,10 @@ install_argox() {
   [[ ! -s $WORK_DIR/jq && -x $TEMP_DIR/jq ]] && mv $TEMP_DIR/jq $WORK_DIR
   [[ "$INSTALL_NGINX" != 'n' && ! -s $WORK_DIR/qrencode && -x $TEMP_DIR/qrencode ]] && mv $TEMP_DIR/qrencode $WORK_DIR
   if [[ -n "${ARGO_JSON}" && -n "${ARGO_DOMAIN}" ]]; then
-    ARGO_RUNS="$WORK_DIR/cloudflared tunnel --edge-ip-version auto --config $WORK_DIR/tunnel.yml run"
+    ARGO_RUNS="$WORK_DIR/cloudflared tunnel --edge-ip-version auto --no-autoupdate --config $WORK_DIR/tunnel.yml run"
     json_argo
   elif [[ -n "${ARGO_TOKEN}" && -n "${ARGO_DOMAIN}" ]]; then
-    ARGO_RUNS="$WORK_DIR/cloudflared tunnel --edge-ip-version auto run --token ${ARGO_TOKEN}"
+    ARGO_RUNS="$WORK_DIR/cloudflared tunnel --edge-ip-version auto --no-autoupdate run --token ${ARGO_TOKEN}"
   else
     ARGO_RUNS="$WORK_DIR/cloudflared tunnel --edge-ip-version auto --no-autoupdate --url http://localhost:${NGINX_PORT}"
   fi
@@ -6181,19 +6181,19 @@ change_argo() {
       if [ -n "$ARGO_TOKEN" ]; then
         [ -s $WORK_DIR/tunnel.json ] && rm -f $WORK_DIR/tunnel.{json,yml}
         if [ "$SYSTEM" = 'Alpine' ]; then
-          local ARGS="--edge-ip-version auto run --token ${ARGO_TOKEN}"
+          local ARGS="--edge-ip-version auto --no-autoupdate run --token ${ARGO_TOKEN}"
           sed -i "s@^command_args=.*@command_args=\"$ARGS\"@g" ${ARGO_DAEMON_FILE}
         else
-          sed -i "s@ExecStart=.*@ExecStart=$WORK_DIR/cloudflared tunnel --edge-ip-version auto run --token ${ARGO_TOKEN}@g" ${ARGO_DAEMON_FILE}
+          sed -i "s@ExecStart=.*@ExecStart=$WORK_DIR/cloudflared tunnel --edge-ip-version auto --no-autoupdate run --token ${ARGO_TOKEN}@g" ${ARGO_DAEMON_FILE}
         fi
       elif [ -n "$ARGO_JSON" ]; then
         [ -s $WORK_DIR/tunnel.json ] && rm -f $WORK_DIR/tunnel.{json,yml}
         json_argo
         if [ "$SYSTEM" = 'Alpine' ]; then
-          local ARGS="--edge-ip-version auto --config $WORK_DIR/tunnel.yml run"
+          local ARGS="--edge-ip-version auto --no-autoupdate --config $WORK_DIR/tunnel.yml run"
           sed -i "s@^command_args=.*@command_args=\"$ARGS\"@g" ${ARGO_DAEMON_FILE}
         else
-          sed -i "s@ExecStart=.*@ExecStart=$WORK_DIR/cloudflared tunnel --edge-ip-version auto --config $WORK_DIR/tunnel.yml run@g" ${ARGO_DAEMON_FILE}
+          sed -i "s@ExecStart=.*@ExecStart=$WORK_DIR/cloudflared tunnel --edge-ip-version auto --no-autoupdate --config $WORK_DIR/tunnel.yml run@g" ${ARGO_DAEMON_FILE}
         fi
       fi
       [ -n "$ARGO_DOMAIN" ] && write_custom 'argoDomain' "$ARGO_DOMAIN"
